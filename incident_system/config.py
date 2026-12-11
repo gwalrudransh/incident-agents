@@ -1,0 +1,37 @@
+"""Runtime settings, read from environment variables (see .env.example)."""
+
+from functools import lru_cache
+from typing import Literal, Self
+
+from pydantic import SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_mode: Literal["mock", "claude"] = "mock"
+    claude_model: str = "claude-sonnet-5-5"
+    anthropic_api_key: SecretStr | None = None
+
+    database_url: str = "postgresql+psycopg://incident:incident@localhost:5432/incident"
+    prometheus_url: str = "http://localhost:9090"
+    loki_url: str = "http://localhost:3100"
+    chaos_url: str = "http://localhost:8090"
+
+    verification_settle_seconds: int = 60
+    verification_poll_seconds: int = 10
+    max_verification_attempts: int = 2
+    diagnosis_confidence_threshold: float = 0.6
+    diagnosis_leader_margin: float = 0.15
+
+    @model_validator(mode="after")
+    def _claude_needs_key(self) -> Self:
+        if self.llm_mode == "claude" and self.anthropic_api_key is None:
+            raise ValueError("LLM_MODE=claude requires ANTHROPIC_API_KEY")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
