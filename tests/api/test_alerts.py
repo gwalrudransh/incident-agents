@@ -1,0 +1,37 @@
+import pytest
+
+from tests.api.conftest import Api, am_payload
+
+pytestmark = pytest.mark.integration
+
+
+async def test_new_alert_creates_incident_202(api: Api) -> None:
+    r = await api.client.post("/alerts", json=am_payload())
+    assert r.status_code == 202
+    inc_id = r.json()["incident_id"]
+    await api.runner.wait_idle()
+    detail = (await api.client.get(f"/incidents/{inc_id}")).json()
+    assert detail["status"] == "awaiting_approval"
+    assert detail["pending_approval"]["proposed_action"]["action"] == "rollback_service"
+    listed = (await api.client.get("/incidents")).json()
+    assert [i["id"] for i in listed] == [inc_id]
+
+
+async def test_duplicate_alert_attaches_200(api: Api) -> None:
+    first = (await api.client.post("/alerts", json=am_payload())).json()["incident_id"]
+    r = await api.client.post("/alerts", json=am_payload())
+    assert r.status_code == 200
+    assert r.json() == {"incident_id": first, "attached": True}
+    assert len((await api.client.get("/incidents")).json()) == 1
+
+
+async def test_resolved_only_alert_creates_nothing(api: Api) -> None:
+    r = await api.client.post("/alerts", json=am_payload(status="resolved"))
+    assert r.status_code == 200 and r.json() == {"incident_id": None, "attached": False}
+    assert (await api.client.get("/incidents")).json() == []
+
+
+async def test_chaos_proxy_forwards_to_chaos_service(api: Api) -> None:
+    assert (await api.client.post("/chaos/bad_deploy")).status_code == 200
+    assert (await api.client.post("/chaos/reset")).status_code == 200
+    assert api.chaos_calls == ["POST /faults/bad_deploy", "POST /faults/reset"]

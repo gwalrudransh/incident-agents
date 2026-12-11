@@ -151,3 +151,13 @@ async def test_non_retryable_error_not_retried() -> None:
                         retries=2, backoff_s=0)
     res = await runner.run("bad", {"text": "x"}, incident_id="i", agent="a")
     assert not res.ok and len(attempts) == 1
+
+
+def test_redacted_args_are_json_safe() -> None:
+    import json
+
+    from incident_system.tools.runner import redact
+
+    out = redact({"start": datetime(2026, 12, 12, tzinfo=UTC), "nested": {"password": "x"}})
+    json.dumps(out)
+    assert out["start"] == "2026-12-12T00:00:00+00:00"

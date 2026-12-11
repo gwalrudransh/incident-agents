@@ -82,7 +82,13 @@ def args_hash(action: ActionType, args: dict[str, Any]) -> str:
 
 
 def redact(args: dict[str, Any]) -> dict[str, Any]:
-    return {k: ("***" if _SECRET_KEY.search(k) else v) for k, v in args.items()}
+    """Mask secret-looking keys and make values JSON-safe (the audit log is a JSON column)."""
+    safe: dict[str, Any] = json.loads(json.dumps(args, default=_json_default))
+    return {k: ("***" if _SECRET_KEY.search(k) else v) for k, v in safe.items()}
+
+
+def _json_default(o: object) -> str:
+    return o.isoformat() if isinstance(o, datetime) else str(o)
 
 
 class ToolRunner:
