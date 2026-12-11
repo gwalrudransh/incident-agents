@@ -25,6 +25,7 @@ class Scenario:
         default_factory=dict[str, list[tuple[datetime, float]]])  # substring of promql -> points
     changes: list[chg.ChangeEvent] = field(default_factory=list[chg.ChangeEvent])
     loki_down: bool = False
+    alert_firing: bool = False
 
 
 def quiet(service: str) -> list[loki.LogLine]:
@@ -59,6 +60,8 @@ def tools_for(sc: Scenario) -> list[Tool[Any]]:
         return []
 
     async def query_instant(a: prometheus.QueryArgs) -> list[prometheus.Sample]:
+        if sc.alert_firing and a.promql.startswith("ALERTS"):
+            return [prometheus.Sample(labels={}, value=1.0)]
         return []
 
     async def list_change_events(a: chg.ChangeArgs) -> list[chg.ChangeEvent]:
