@@ -1,0 +1,293 @@
+"""All database access. Agents and the API use this class; nothing else writes SQL."""
+
+import asyncio
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from incident_system.db.models import (
+    AlertEventRow,
+    ApprovalRow,
+    AuditRow,
+    Base,
+    IncidentRow,
+    LLMCallRow,
+    RunbookRow,
+)
+from incident_system.llm.usage import LLMCall
+from incident_system.models import (
+    TERMINAL_STATUSES,
+    Alert,
+    ApprovalRecord,
+    Incident,
+    IncidentStatus,
+    Reference,
+)
+from incident_system.tools.runner import AuditEntry
+
+Session = async_sessionmaker[AsyncSession]
+
+
+class IncidentSummary(BaseModel):
+    id: str
+    service: str
+    severity: str
+    status: str
+    is_false_alarm: bool
+    opened_at: datetime
+    resolved_at: datetime | None
+    failure_mode: str | None
+
+
+class IncidentDetail(IncidentSummary):
+    incident: dict[str, Any]
+    state: dict[str, Any] | None
+    report: str | None
+    root_cause: str | None
+
+
+def create_engine_and_session(url: str) -> tuple[AsyncEngine, Session]:
+    engine = create_async_engine(url, pool_pre_ping=True)
+    return engine, async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def init_schema(engine: AsyncEngine) -> None:
+    """Create tables if missing. (Alembic owns changes after the initial schema.)"""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+_WORD = re.compile(r"[a-z0-9_]{3,}")
+
+
+def or_tsquery(query: str) -> str:
+    words = sorted(set(_WORD.findall(query.lower().replace("-", " "))))
+    return " | ".join(words) or "nothing"
+
+
+class IncidentRepo:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    # ---- incidents -------------------------------------------------------------------------
+    async def create(self, inc: Incident) -> None:
+        async with self._session.begin() as s:
+            s.add(IncidentRow(
+                id=inc.id, service=inc.service, severity=inc.severity, status=inc.status,
+                is_false_alarm=inc.is_false_alarm, opened_at=inc.opened_at,
+                incident_json=inc.model_dump(mode="json"),
+            ))
+            await s.flush()
+            for a in inc.alerts:
+                s.add(_alert_row(a, inc.id, a.starts_at))
+
+    async def attach_alerts(self, incident_id: str, alerts: list[Alert]) -> None:
+        async with self._session.begin() as s:
+            for a in alerts:
+                s.add(_alert_row(a, incident_id, datetime.now(UTC)))
+
+    async def find_open_by_fingerprints(self, fps: list[str]) -> Incident | None:
+        open_statuses = [st.value for st in IncidentStatus if st not in TERMINAL_STATUSES]
+        async with self._session() as s:
+            row = (await s.execute(
+                select(IncidentRow).join(AlertEventRow, AlertEventRow.incident_id == IncidentRow.id)
+                .where(AlertEventRow.fingerprint.in_(fps), IncidentRow.status.in_(open_statuses))
+                .order_by(IncidentRow.opened_at.desc()).limit(1)
+            )).scalar_one_or_none()
+            return Incident.model_validate(row.incident_json) if row else None
+
+    async def update_status(self, incident_id: str, status: IncidentStatus) -> None:
+        async with self._session.begin() as s:
+            await s.execute(update(IncidentRow).where(IncidentRow.id == incident_id)
+                            .values(status=status.value))
+
+    async def update_incident(self, inc: Incident) -> None:
+        async with self._session.begin() as s:
+            await s.execute(update(IncidentRow).where(IncidentRow.id == inc.id).values(
+                severity=inc.severity.value, status=inc.status.value,
+                is_false_alarm=inc.is_false_alarm, incident_json=inc.model_dump(mode="json")))
+
+    async def mark_resolved(
+        self, incident_id: str, *, root_cause: str, failure_mode: str, summary: str
+    ) -> None:
+        async with self._session.begin() as s:
+            await s.execute(update(IncidentRow).where(IncidentRow.id == incident_id).values(
+                status=IncidentStatus.resolved.value, resolved_at=datetime.now(UTC),
+                root_cause=root_cause, failure_mode=failure_mode, summary=summary))
+
+    async def save_outcome(
+        self,
+        inc: Incident,
+        *,
+        state: dict[str, Any],
+        report: str,
+        failure_mode: str | None,
+        root_cause: str | None,
+        summary: str,
+        action: str | None,
+    ) -> None:
+        resolved_at = datetime.now(UTC) if inc.status in TERMINAL_STATUSES else None
+        async with self._session.begin() as s:
+            await s.execute(update(IncidentRow).where(IncidentRow.id == inc.id).values(
+                severity=inc.severity.value, status=inc.status.value,
+                is_false_alarm=inc.is_false_alarm, incident_json=inc.model_dump(mode="json"),
+                state_json=state, report=report, failure_mode=failure_mode,
+                root_cause=root_cause, summary=summary, action=action, resolved_at=resolved_at))
+
+    async def list_incidents(self, limit: int = 50) -> list[IncidentSummary]:
+        async with self._session() as s:
+            rows = (await s.execute(select(IncidentRow).order_by(IncidentRow.opened_at.desc())
+                                    .limit(limit))).scalars().all()
+            return [_summary(r) for r in rows]
+
+    async def get(self, incident_id: str) -> IncidentDetail | None:
+        async with self._session() as s:
+            r = await s.get(IncidentRow, incident_id)
+            if r is None:
+                return None
+            return IncidentDetail(**_summary(r).model_dump(), incident=r.incident_json,
+                                  state=r.state_json, report=r.report, root_cause=r.root_cause)
+
+    async def unfinished_ids(self) -> list[str]:
+        open_statuses = [st.value for st in IncidentStatus if st not in TERMINAL_STATUSES]
+        async with self._session() as s:
+            return list((await s.execute(select(IncidentRow.id)
+                         .where(IncidentRow.status.in_(open_statuses)))).scalars().all())
+
+    # ---- alert history ---------------------------------------------------------------------
+    async def record_alert_event(self, alert: Alert, *, at: datetime,
+                                 incident_id: str | None = None) -> None:
+        async with self._session.begin() as s:
+            s.add(_alert_row(alert, incident_id, at))
+
+    async def flap_count(self, fingerprint: str, *, since: datetime) -> int:
+        async with self._session() as s:
+            return int((await s.execute(
+                select(func.count()).select_from(AlertEventRow).where(
+                    AlertEventRow.fingerprint == fingerprint, AlertEventRow.status == "resolved",
+                    AlertEventRow.at >= since)
+            )).scalar_one())
+
+    # ---- approvals -------------------------------------------------------------------------
+    async def record_approval(self, incident_id: str, rec: ApprovalRecord) -> bool:
+        async with self._session.begin() as s:
+            res = await s.execute(insert(ApprovalRow).values(
+                incident_id=incident_id, **rec.model_dump()).on_conflict_do_nothing()
+                .returning(ApprovalRow.action_id))
+            return res.scalar_one_or_none() is not None
+
+    # ---- observability ---------------------------------------------------------------------
+    async def record_audit(self, entry: AuditEntry) -> None:
+        async with self._session.begin() as s:
+            s.add(AuditRow(**entry.model_dump()))
+
+    async def record_llm_call(self, call: LLMCall) -> None:
+        async with self._session.begin() as s:
+            s.add(LLMCallRow(**call.model_dump()))
+
+    async def audit_entries(self, incident_id: str | None = None) -> list[AuditEntry]:
+        async with self._session() as s:
+            q = select(AuditRow).order_by(AuditRow.at)
+            if incident_id:
+                q = q.where(AuditRow.incident_id == incident_id)
+            return [AuditEntry.model_validate(r, from_attributes=True)
+                    for r in (await s.execute(q)).scalars().all()]
+
+    async def llm_calls(self, incident_id: str | None = None) -> list[LLMCall]:
+        async with self._session() as s:
+            q = select(LLMCallRow).order_by(LLMCallRow.at)
+            if incident_id:
+                q = q.where(LLMCallRow.incident_id == incident_id)
+            return [LLMCall.model_validate(r, from_attributes=True)
+                    for r in (await s.execute(q)).scalars().all()]
+
+    # ---- knowledge -------------------------------------------------------------------------
+    async def load_runbooks(self, directory: Path) -> int:
+        docs = await asyncio.to_thread(_read_runbooks, directory)
+        async with self._session.begin() as s:
+            for slug, title, body in docs:
+                await s.execute(insert(RunbookRow).values(slug=slug, title=title, body=body)
+                                .on_conflict_do_update(index_elements=["slug"],
+                                                       set_={"title": title, "body": body}))
+        return len(docs)
+
+    async def search_runbooks(self, query: str, limit: int = 3) -> list[Reference]:
+        tsq = func.to_tsquery("english", or_tsquery(query))
+        rank = func.ts_rank_cd(RunbookRow.search, tsq, 32)
+        async with self._session() as s:
+            rows = (await s.execute(select(RunbookRow, rank).where(RunbookRow.search.op("@@")(tsq))
+                                    .order_by(rank.desc()).limit(limit))).all()
+        return [Reference(id=r.slug, kind="runbook", title=r.title, score=float(score),
+                          snippet=_snippet(r.body), ref=r.slug) for r, score in rows]
+
+    async def search_past_incidents(
+        self, query: str, service: str | None = None, limit: int = 3
+    ) -> list[Reference]:
+        tsq = func.to_tsquery("english", or_tsquery(query))
+        rank = func.ts_rank_cd(IncidentRow.search, tsq, 32)
+        q = (select(IncidentRow, rank).where(
+            IncidentRow.search.op("@@")(tsq), IncidentRow.status == IncidentStatus.resolved.value,
+            IncidentRow.failure_mode.is_not(None)).order_by(rank.desc()).limit(limit))
+        if service:
+            q = q.where(IncidentRow.service == service)
+        async with self._session() as s:
+            rows = (await s.execute(q)).all()
+        return [Reference(id=r.id, kind="past_incident",
+                          title=f"Past incident {r.id}: {r.failure_mode} on {r.service}",
+                          score=float(score), snippet=(r.root_cause or "")[:300],
+                          ref=f"incident:{r.id}") for r, score in rows]
+
+    async def ping(self) -> None:
+        async with self._session() as s:
+            await s.execute(text("select 1"))
+
+
+def _alert_row(a: Alert, incident_id: str | None, at: datetime) -> AlertEventRow:
+    return AlertEventRow(incident_id=incident_id, fingerprint=a.fingerprint, name=a.name,
+                         status=a.status, at=at, payload=a.model_dump(mode="json"))
+
+
+def _summary(r: IncidentRow) -> IncidentSummary:
+    return IncidentSummary(id=r.id, service=r.service, severity=r.severity, status=r.status,
+                           is_false_alarm=r.is_false_alarm, opened_at=r.opened_at,
+                           resolved_at=r.resolved_at, failure_mode=r.failure_mode)
+
+
+def _read_runbooks(directory: Path) -> list[tuple[str, str, str]]:
+    docs: list[tuple[str, str, str]] = []
+    for f in sorted(directory.glob("*.md")):
+        body = f.read_text()
+        title = body.splitlines()[0].lstrip("# ").strip() if body else f.stem
+        docs.append((f"runbooks/{f.name}", title, body))
+    return docs
+
+
+def _snippet(body: str) -> str:
+    return " ".join(body.split())[:300]
+
+
+class PostgresAudit:
+    def __init__(self, repo: IncidentRepo) -> None:
+        self._repo = repo
+
+    async def record(self, entry: AuditEntry) -> None:
+        await self._repo.record_audit(entry)
+
+
+class PostgresLLMSink:
+    def __init__(self, repo: IncidentRepo) -> None:
+        self._repo = repo
+
+    async def record(self, call: LLMCall) -> None:
+        await self._repo.record_llm_call(call)
