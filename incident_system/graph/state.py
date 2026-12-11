@@ -36,6 +36,7 @@ class IncidentState(TypedDict, total=False):
     timeline: Annotated[list[TimelineEvent], add]
     report: str | None
     steps: int
+    next: str
 
 
 def incident_of(state: IncidentState) -> Incident:
