@@ -2,7 +2,7 @@
 so parallel branches (investigation and research) can write without overwriting."""
 
 from operator import add
-from typing import Annotated, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 from incident_system.models import (
     AgentError,
@@ -23,6 +23,7 @@ class IncidentState(TypedDict, total=False):
     evidence: Annotated[list[Evidence], add]
     references: Annotated[list[Reference], add]
     hypotheses: list[Hypothesis]
+    diagnosis_decision: Literal["proceed", "escalate"] | None
     proposed_action: ProposedAction | None
     approval: ApprovalRecord | None
     executed_action: ExecutedAction | None
