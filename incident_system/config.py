@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     llm_mode: Literal["mock", "claude"] = "mock"
-    claude_model: str = "claude-sonnet-5-5"
+    claude_model: str = "claude-opus-5-5"
     anthropic_api_key: SecretStr | None = None
 
     database_url: str = "postgresql+psycopg://incident:incident@localhost:5432/incident"
