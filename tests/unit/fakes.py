@@ -31,7 +31,7 @@ def make_deps(tools: list[Tool[Any]] | None = None, *, llm: LLMClient | None = N
               repo: FakeRepo | None = None, **settings: Any) -> AgentDeps:
     return AgentDeps(
         llm=llm or MockLLM(InMemoryLLMSink()),
-        tools=ToolRunner(tools or [], InMemoryAudit()),
+        tools=ToolRunner(tools or [], InMemoryAudit(), backoff_s=0),
         repo=repo or FakeRepo(),
         settings=Settings(verification_settle_seconds=0, verification_poll_seconds=0,
                           **settings),

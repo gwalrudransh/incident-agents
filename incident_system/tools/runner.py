@@ -86,9 +86,14 @@ def redact(args: dict[str, Any]) -> dict[str, Any]:
 
 
 class ToolRunner:
-    def __init__(self, tools: list[Tool[Any]], audit: AuditSink) -> None:
+    def __init__(
+        self, tools: list[Tool[Any]], audit: AuditSink, *, retries: int = 2,
+        backoff_s: float = 0.2,
+    ) -> None:
         self._tools = {t.name: t for t in tools}
         self._audit = audit
+        self._retries = retries
+        self._backoff_s = backoff_s
 
     def has(self, name: str) -> bool:
         return name in self._tools
@@ -104,6 +109,12 @@ class ToolRunner:
     ) -> ToolResult:
         started = time.perf_counter()
         result = await self._run(name, args, approval)
+        attempt = 0
+        while not result.ok and result.error and result.error.retryable \
+                and attempt < self._retries:
+            await asyncio.sleep(self._backoff_s * 2**attempt)
+            attempt += 1
+            result = await self._run(name, args, approval)
         result.latency_ms = (time.perf_counter() - started) * 1000
         await self._audit.record(AuditEntry(
             incident_id=incident_id, agent=agent, tool=name, args_redacted=redact(args),

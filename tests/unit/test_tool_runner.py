@@ -50,7 +50,7 @@ def _runner() -> tuple[ToolRunner, InMemoryAudit, list[str]]:
         Tool("restart_service", ToolClass.write_high, RestartArgs, restart,
              action=ActionType.restart_service),
     ]
-    return ToolRunner(tools, audit), audit, called
+    return ToolRunner(tools, audit, backoff_s=0), audit, called
 
 
 async def test_read_tool_success_audited() -> None:
@@ -123,3 +123,31 @@ def test_args_hash_is_order_independent() -> None:
     a = args_hash(ActionType.restart_service, {"a": 1, "b": "x"})
     b = args_hash(ActionType.restart_service, {"b": "x", "a": 1})
     assert a == b and a != args_hash(ActionType.rollback_service, {"a": 1, "b": "x"})
+
+
+async def test_retryable_error_is_retried_then_succeeds() -> None:
+    attempts: list[int] = []
+
+    async def flaky(a: EchoArgs) -> str:
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise httpx.ConnectError("blip")
+        return a.text
+
+    runner = ToolRunner([Tool("flaky", ToolClass.read, EchoArgs, flaky)], InMemoryAudit(),
+                        retries=2, backoff_s=0)
+    res = await runner.run("flaky", {"text": "ok"}, incident_id="i", agent="a")
+    assert res.ok and len(attempts) == 3
+
+
+async def test_non_retryable_error_not_retried() -> None:
+    attempts: list[int] = []
+
+    async def bad(a: EchoArgs) -> str:
+        attempts.append(1)
+        raise ValueError("nope")
+
+    runner = ToolRunner([Tool("bad", ToolClass.read, EchoArgs, bad)], InMemoryAudit(),
+                        retries=2, backoff_s=0)
+    res = await runner.run("bad", {"text": "x"}, incident_id="i", agent="a")
+    assert not res.ok and len(attempts) == 1
