@@ -32,3 +32,10 @@ class IncidentState(TypedDict, total=False):
     timeline: Annotated[list[TimelineEvent], add]
     report: str | None
     steps: int
+
+
+def incident_of(state: IncidentState) -> Incident:
+    inc = state.get("incident")
+    if inc is None:
+        raise KeyError("state has no incident")
+    return inc
