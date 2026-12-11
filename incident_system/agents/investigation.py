@@ -9,6 +9,7 @@ from typing import Any
 
 from incident_system.agents.common import error, event
 from incident_system.agents.logparse import cluster, new_or_spiking
+from incident_system.config import Settings
 from incident_system.graph.deps import AgentDeps
 from incident_system.graph.state import IncidentState, incident_of
 from incident_system.models import AgentError, Evidence, Incident
@@ -18,7 +19,11 @@ from incident_system.tools.prometheus import Series
 from incident_system.topology import SERVICES, upstream_of
 
 AGENT = "investigation"
-LOOKBACK = timedelta(minutes=30)
+
+
+def lookback(settings: Settings) -> timedelta:
+    """How far before the first alert to look for causes (changes, log and metric shifts)."""
+    return timedelta(minutes=settings.investigation_lookback_minutes)
 
 # name -> (promql template, kind of check, threshold, evidence wording)
 METRICS: dict[str, tuple[str, str, float, str]] = {
@@ -52,7 +57,8 @@ def _metric_anomaly(series: list[Series], kind: str, threshold: float,
     base_mean = sum(base) / len(base) if base else 0.0
     if kind == "growth":
         first, last = cur[0][1], cur[-1][1]
-        if base_mean > 0 and (last - first) / base_mean >= threshold:
+        ref = base_mean or first  # no data before the window (fresh process): use its start
+        if ref > 0 and (last - first) / ref >= threshold:
             return last, cur[0][0]
         return None
     line = max(threshold, 2 * base_mean)
@@ -63,7 +69,8 @@ def _metric_anomaly(series: list[Series], kind: str, threshold: float,
 async def investigation_node(state: IncidentState, deps: AgentDeps) -> dict[str, Any]:
     inc = incident_of(state)
     now = deps.now()
-    start = min(a.starts_at for a in inc.alerts) - LOOKBACK
+    window = lookback(deps.settings)
+    start = min(a.starts_at for a in inc.alerts) - window
     services = _services(inc)
     errors: list[AgentError] = []
     found: list[tuple[str, str, str, datetime, int, str, float]] = []
@@ -82,7 +89,7 @@ async def investigation_node(state: IncidentState, deps: AgentDeps) -> dict[str,
         "query_logs", {"logql": selector, "start": start, "end": now})
     if current is not None:
         baseline: LogBatch | None = await run(
-            "query_logs", {"logql": selector, "start": start - LOOKBACK, "end": start})
+            "query_logs", {"logql": selector, "start": start - window, "end": start})
         base_clusters = cluster(baseline.lines) if baseline else []
         for c in new_or_spiking(cluster(current.lines), base_clusters):
             new = all((b.service, b.template) != (c.service, c.template) for b in base_clusters)
@@ -94,7 +101,7 @@ async def investigation_node(state: IncidentState, deps: AgentDeps) -> dict[str,
     for svc in services:
         for name, (tmpl, kind, threshold, wording) in METRICS.items():
             series: list[Series] | None = await run("query_range", {
-                "promql": tmpl.replace("{svc}", svc), "start": start - LOOKBACK, "end": now})
+                "promql": tmpl.replace("{svc}", svc), "start": start - window, "end": now})
             hit = _metric_anomaly(series or [], kind, threshold, start)
             if hit:
                 peak, first = hit

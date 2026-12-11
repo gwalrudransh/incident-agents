@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from incident_system.agents.investigation import investigation_node
 from incident_system.models import Evidence
 from tests.unit.fakes import alert, incident, make_deps
@@ -54,3 +56,20 @@ async def test_loki_down_records_error_and_returns_metric_evidence() -> None:
     ev, errors = await _evidence(sc)
     assert errors and errors[0].agent == "investigation"
     assert any(e.kind == "metric_anomaly" for e in ev)
+
+
+def test_growth_detected_without_a_baseline_window() -> None:
+    # a freshly started service has no data before the window: compare against the first point
+    from incident_system.agents.investigation import _metric_anomaly  # pyright: ignore[reportPrivateUsage]
+    from incident_system.tools.prometheus import Series
+
+    t0 = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+    pts = [(t0 + timedelta(seconds=15 * i), 60e6 + 5e6 * 15 * i) for i in range(10)]
+    hit = _metric_anomaly([Series(labels={}, points=pts)], "growth", 0.5, t0)
+    assert hit is not None and hit[0] == pts[-1][1]
+
+
+async def test_lookback_window_comes_from_settings() -> None:
+    from incident_system.agents.investigation import lookback
+
+    assert lookback(make_deps(investigation_lookback_minutes=3).settings) == timedelta(minutes=3)

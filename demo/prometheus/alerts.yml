@@ -1,0 +1,35 @@
+# Labels impact/urgency feed the Monitoring Agent's severity matrix.
+groups:
+  - name: demo
+    rules:
+      - alert: OrdersHighErrorRate
+        expr: >
+          sum(rate(http_requests_total{service="orders-svc",status=~"5.."}[1m]))
+          / clamp_min(sum(rate(http_requests_total{service="orders-svc"}[1m])), 1e-9) > 0.05
+        for: 30s
+        labels: {service: orders-svc, impact: partial, urgency: high}
+        annotations: {summary: "orders-svc 5xx rate above 5%"}
+
+      - alert: OrdersDbPoolSaturated
+        expr: max(db_pool_wait_seconds{service="orders-svc"}) > 0.1
+        for: 30s
+        labels: {service: orders-svc, impact: partial, urgency: high}
+        annotations: {summary: "orders-svc waits >100ms for DB connections"}
+
+      - alert: PaymentsUpstreamSlow
+        expr: max(upstream_latency_seconds{service="payments-svc"}) > 0.5
+        for: 30s
+        labels: {service: payments-svc, impact: partial, urgency: high}
+        annotations: {summary: "payment gateway latency above 500ms"}
+
+      - alert: PaymentsMemoryHigh
+        expr: max(process_resident_memory_bytes{service="payments-svc"}) > 200e6
+        for: 30s
+        labels: {service: payments-svc, impact: partial, urgency: low}
+        annotations: {summary: "payments-svc memory above 200MB"}
+
+      - alert: SyntheticCheckFlapping
+        expr: max(synthetic_check_failing) == 1
+        for: 10s
+        labels: {service: shop-api, impact: none, urgency: low, noisy: "true"}
+        annotations: {summary: "synthetic checkout probe failing (known noisy check)"}

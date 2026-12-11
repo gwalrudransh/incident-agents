@@ -29,8 +29,11 @@ module-root = ""
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["integration: needs the docker compose stack"]
-addopts = "-m 'not integration'"
+markers = [
+    "integration: needs Postgres (localhost:5432)",
+    "demo: needs the full docker compose stack (make up)",
+]
+addopts = "-m 'not integration and not demo'"
 
 [tool.pyright]
 include = ["incident_system", "tests"]
@@ -53,6 +56,8 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pyyaml>=6.0.4",
     "respx>=0.23.1",
     "ruff>=0.17.7",
+    "types-pyyaml>=6.0.12.20261206",
 ]

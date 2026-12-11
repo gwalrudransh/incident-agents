@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     max_verification_attempts: int = 2
     diagnosis_confidence_threshold: float = 0.6
     diagnosis_leader_margin: float = 0.15
+    investigation_lookback_minutes: int = 10
 
     @model_validator(mode="after")
     def _claude_needs_key(self) -> Self:

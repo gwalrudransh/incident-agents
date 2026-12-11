@@ -10,7 +10,7 @@ from incident_system.tools import loki, prometheus
 from incident_system.tools.runner import Tool, ToolClass
 from tests.unit.fakes import ALERT_AT, NOW
 
-WINDOW_START = ALERT_AT - timedelta(minutes=30)
+WINDOW_START = ALERT_AT - timedelta(minutes=10)
 
 
 def line(at: datetime, service: str, level: str, message: str) -> loki.LogLine:

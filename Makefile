@@ -1,4 +1,4 @@
-.PHONY: test test-integration lint up down eval
+.PHONY: test test-integration test-demo lint up down eval
 
 test:
 	uv run pytest
@@ -6,8 +6,11 @@ test:
 test-integration:
 	uv run pytest -m integration
 
+test-demo:
+	uv run pytest -m demo -v
+
 lint:
-	uv run ruff check incident_system tests
+	uv run ruff check incident_system tests demo eval
 	uv run pyright
 
 up:

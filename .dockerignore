@@ -1,0 +1,7 @@
+.venv
+.git
+.superpowers
+**/__pycache__
+dashboard/node_modules
+tests
+docs
