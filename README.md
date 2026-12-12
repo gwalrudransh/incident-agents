@@ -1,5 +1,7 @@
 # Incident Agents
 
+[![CI](https://github.com/gwalrudransh/incident-agents/actions/workflows/ci.yml/badge.svg)](https://github.com/gwalrudransh/incident-agents/actions/workflows/ci.yml)
+
 **A team of AI agents that notices a production incident, finds the root cause, proposes a fix, waits for a human to approve it, applies it, and checks that it worked.**
 
 ![Demo: a bad deploy is detected, diagnosed, approved and rolled back](docs/demo.gif)
