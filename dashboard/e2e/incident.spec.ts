@@ -21,7 +21,7 @@ test("bad deploy end to end", async ({ page, request }) => {
   const before = await (await request.get("http://localhost:8000/incidents")).json();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Bad deploy" }).click();
+  await page.getByRole("button", { name: "Bad deploy", exact: true }).click();
   await expect(page.getByText("Bad deploy injected")).toBeVisible();
   await shot(page);
 
