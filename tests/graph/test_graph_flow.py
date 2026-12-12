@@ -1,6 +1,5 @@
 from typing import Any
 
-import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
@@ -103,6 +102,17 @@ async def test_reject_escalates_without_execution() -> None:
     assert out["incident"].status is IncidentStatus.escalated and rec.writes == []
 
 
+async def test_reject_sets_escalated_at_the_gate() -> None:
+    # every status the API sees after a reject must be escalated, never the pre-gate status
+    rec = Recorder()
+    g = _graph(bad_deploy(), rec)
+    await g.ainvoke(_start(), CFG)
+    statuses = [u["incident"].status
+                async for chunk in g.astream(_approve(g, "reject"), CFG, stream_mode="updates")
+                for u in chunk.values() if isinstance(u, dict) and "incident" in u]
+    assert statuses and all(s is IncidentStatus.escalated for s in statuses)
+
+
 async def test_stale_args_hash_treated_as_reject() -> None:
     rec = Recorder()
     g = _graph(bad_deploy(), rec)
@@ -161,8 +171,7 @@ async def test_research_failure_degrades_but_completes() -> None:
     assert any(e.agent == "research" for e in out["errors"])
 
 
-@pytest.mark.parametrize("n", [1])
-async def test_execute_fix_is_idempotent(n: int) -> None:
+async def test_execute_fix_is_idempotent() -> None:
     from incident_system.graph.build import make_execute_fix
     rec = Recorder()
     deps = make_deps(rec.tools(bad_deploy()))
@@ -171,7 +180,7 @@ async def test_execute_fix_is_idempotent(n: int) -> None:
     await g.ainvoke(_approve(g), CFG)
     state = g.get_state(CFG).values
     out = await make_execute_fix(deps)(state)
-    assert out == {} and len(rec.writes) == n
+    assert out == {} and len(rec.writes) == 1
 
 
 async def test_telemetry_outage_still_reaches_a_report() -> None:

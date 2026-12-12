@@ -81,3 +81,11 @@ def test_llm_usage_per_agent() -> None:
     assert u["diagnosis"] == {"calls": 2, "tokens": 400, "cost_usd": 0.03,
                               "p50_latency_ms": 1000.0}
     assert u["monitoring"]["calls"] == 1
+
+
+def test_undetected_fault_counts_as_root_cause_miss() -> None:
+    missed = run("memory_leak", "memory_leak", [], executed=False, verified=False,
+                 times=(None, None, None))
+    missed.raised = False
+    top1, top3 = root_cause_accuracy([run("bad_deploy", "bad_deploy", ["bad_deploy"]), missed])
+    assert top1 == 0.5 and top3 == 0.5

@@ -132,6 +132,7 @@ button { font: inherit; cursor: pointer; }
 .approval .action { font-weight: 700; font-size: 1.05rem; margin: 0 0 0.5rem; }
 .approval dl { margin: 0 0 1rem; display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.8rem; }
 .approval dt { color: var(--ink-soft); }
+.approval .provenance { margin: -0.4rem 0 1rem; font-size: 0.85rem; color: var(--ink-soft); }
 .approval dd { margin: 0; }
 .decide { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .approve { background: var(--action); color: #fff; border: 0; padding: 0.55rem 1rem; border-radius: 3px; font-weight: 600; }

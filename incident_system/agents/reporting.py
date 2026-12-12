@@ -26,7 +26,8 @@ async def reporting_node(state: IncidentState, deps: AgentDeps) -> dict[str, Any
     top = next((h for h in hyps if pa and h.id == pa.hypothesis_id), None)
     if top is None:
         top = next((h for h in hyps if not h.rejected), None)
-    root = f"{top.failure_mode} in {top.component}: {top.mechanism}" if top else None
+    root = (f"{top.failure_mode.replace('_', ' ')} in {top.component}: "
+            f"{top.mechanism.rstrip('.')}") if top else None
 
     text = ReportText(summary=f"{inc.service} incident, status {inc.status}.",
                       follow_ups=["Review this incident and update the runbook."])

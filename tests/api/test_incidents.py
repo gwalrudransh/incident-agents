@@ -80,3 +80,9 @@ async def test_restart_after_approval_recorded_but_not_applied_resumes_it(
     await api.runner.wait_idle()
     assert (await api.client.get(f"/incidents/{inc_id}")).json()["status"] == "resolved"
     assert len(api.rec.writes) == 1
+
+
+async def test_finished_run_leaves_no_lock_behind(api: Api) -> None:
+    inc_id = (await api.client.post("/alerts", json=am_payload())).json()["incident_id"]
+    await api.runner.wait_idle()
+    assert inc_id not in api.runner._locks  # pyright: ignore[reportPrivateUsage]
