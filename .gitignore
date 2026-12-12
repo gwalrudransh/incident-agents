@@ -8,3 +8,4 @@ dist/
 .pytest_cache/
 .ruff_cache/
 eval/results.json
+eval/runs.jsonl

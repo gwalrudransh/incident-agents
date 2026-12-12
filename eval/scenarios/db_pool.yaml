@@ -1,0 +1,8 @@
+name: db_pool
+fault: db_pool
+alert: OrdersDbPoolSaturated
+expected:
+  is_false_alarm: false
+  severity: SEV2
+  failure_mode: db_pool_exhaustion
+  action: set_service_config

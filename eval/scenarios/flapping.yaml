@@ -1,0 +1,8 @@
+name: flapping
+fault: flapping
+alert: SyntheticCheckFlapping
+expected:
+  is_false_alarm: true
+  severity: SEV4
+  failure_mode: null
+  action: null

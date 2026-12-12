@@ -1,0 +1,8 @@
+name: memory_leak
+fault: memory_leak
+alert: PaymentsMemoryHigh
+expected:
+  is_false_alarm: false
+  severity: SEV3
+  failure_mode: memory_leak
+  action: restart_service
