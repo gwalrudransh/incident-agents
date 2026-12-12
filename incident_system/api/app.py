@@ -77,7 +77,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="Autonomous IT Incident Management", lifespan=lifespan)
     if container is not None:
         app.state.container = container
-    app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+    app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                        allow_methods=["*"], allow_headers=["*"])
     app.include_router(routes_alerts.router)
     app.include_router(routes_incidents.router)

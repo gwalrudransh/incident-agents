@@ -39,6 +39,16 @@ async def test_record_approval_twice_returns_false(repo: IncidentRepo) -> None:
     assert await repo.record_approval("inc-1", rec) is False
 
 
+async def test_same_action_id_on_two_incidents_both_recorded(repo: IncidentRepo) -> None:
+    # action ids are per incident ("act-0-bad_deploy"), so uniqueness must be per incident too
+    await repo.create(_incident())
+    await repo.create(_incident().model_copy(update={"id": "inc-2"}))
+    rec = ApprovalRecord(action_id="act-0-bad_deploy", decision="reject", approver="operator",
+                         reason="", args_hash="h", decided_at=NOW)
+    assert await repo.record_approval("inc-1", rec) is True
+    assert await repo.record_approval("inc-2", rec) is True
+
+
 async def test_flap_count_counts_resolutions_in_window(repo: IncidentRepo) -> None:
     for minutes in (1, 3, 5, 30):
         at = NOW - timedelta(minutes=minutes)

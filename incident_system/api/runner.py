@@ -14,6 +14,7 @@ from langgraph.types import Command
 
 from incident_system.api.events import EventBus
 from incident_system.db.repo import IncidentRepo
+from incident_system.graph.state import state_to_json
 from incident_system.models import Incident, IncidentStatus, TimelineEvent
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,10 @@ class IncidentRunner:
     async def pending_approval(self, incident_id: str) -> dict[str, Any] | None:
         snap = await self._graph.aget_state(_cfg(incident_id))
         return dict(snap.interrupts[0].value) if snap.interrupts else None
+
+    async def live_state(self, incident_id: str) -> dict[str, Any] | None:
+        snap = await self._graph.aget_state(_cfg(incident_id))
+        return state_to_json(snap.values) if snap.values else None
 
     async def timeline(self, incident_id: str) -> list[TimelineEvent]:
         snap = await self._graph.aget_state(_cfg(incident_id))

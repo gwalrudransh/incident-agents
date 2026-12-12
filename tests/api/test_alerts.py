@@ -13,6 +13,8 @@ async def test_new_alert_creates_incident_202(api: Api) -> None:
     detail = (await api.client.get(f"/incidents/{inc_id}")).json()
     assert detail["status"] == "awaiting_approval"
     assert detail["pending_approval"]["proposed_action"]["action"] == "rollback_service"
+    # while paused, the live graph state is served so the UI can show the root cause
+    assert detail["state"]["hypotheses"][0]["failure_mode"] == "bad_deploy"
     listed = (await api.client.get("/incidents")).json()
     assert [i["id"] for i in listed] == [inc_id]
 

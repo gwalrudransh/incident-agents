@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from incident_system.api.events import sse
 from incident_system.db.repo import IncidentDetail, IncidentSummary
@@ -33,6 +33,7 @@ class ApprovalIn(BaseModel):
     decision: Literal["approve", "reject"]
     reason: str = ""
     args_hash: str
+    approver: str = Field(default=OPERATOR, min_length=1, max_length=64)
 
 
 class TraceItem(BaseModel):
@@ -60,9 +61,12 @@ async def list_incidents(request: Request) -> list[IncidentSummary]:
 @router.get("/incidents/{incident_id}", response_model=IncidentView)
 async def get_incident(incident_id: str, request: Request) -> IncidentView:
     d = await _detail(request, incident_id)
+    runner = container_of(request.app).runner
     pending = None
     if d.status == IncidentStatus.awaiting_approval:
-        pending = await container_of(request.app).runner.pending_approval(incident_id)
+        pending = await runner.pending_approval(incident_id)
+    if d.state is None:  # still running: serve the live graph state
+        d = d.model_copy(update={"state": await runner.live_state(incident_id)})
     return IncidentView(**d.model_dump(), pending_approval=pending)
 
 
@@ -136,12 +140,12 @@ async def decide(incident_id: str, body: ApprovalIn, request: Request) -> dict[s
     if pending is None or pending["args_hash"] != body.args_hash:
         raise HTTPException(409, "approval does not match the pending action")
     rec = ApprovalRecord(action_id=pending["proposed_action"]["id"], decision=body.decision,
-                         approver=OPERATOR, reason=body.reason, args_hash=body.args_hash,
+                         approver=body.approver, reason=body.reason, args_hash=body.args_hash,
                          decided_at=datetime.now(UTC))
     if not await c.repo.record_approval(incident_id, rec):
         raise HTTPException(409, "this action was already decided")
     await c.repo.update_status(incident_id, IncidentStatus.remediating if body.decision ==
                                "approve" else IncidentStatus.escalated)
-    c.runner.resume(incident_id, {"decision": body.decision, "approver": OPERATOR,
+    c.runner.resume(incident_id, {"decision": body.decision, "approver": body.approver,
                                   "reason": body.reason, "args_hash": body.args_hash})
     return {"incident_id": incident_id, "decision": body.decision}

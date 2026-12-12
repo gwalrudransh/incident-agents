@@ -49,8 +49,9 @@ class AlertEventRow(Base):
 
 class ApprovalRow(Base):
     __tablename__ = "approvals"
+    # one decision per action per incident (action ids repeat across incidents)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), primary_key=True)
     action_id: Mapped[str] = mapped_column(String, primary_key=True)
-    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), index=True)
     decision: Mapped[str] = mapped_column(String)
     approver: Mapped[str] = mapped_column(String)
     reason: Mapped[str] = mapped_column(Text)
