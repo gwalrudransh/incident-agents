@@ -40,8 +40,8 @@ def _ex(ok: bool = True) -> ExecutedAction:
     return ExecutedAction(action_id="a1", ok=ok, detail="", executed_at=NOW)
 
 
-def _ver(passed: bool) -> VerificationResult:
-    return VerificationResult(passed=passed, checks=[], attempt=1)
+def _ver(passed: bool, inconclusive: bool = False) -> VerificationResult:
+    return VerificationResult(passed=passed, checks=[], attempt=1, inconclusive=inconclusive)
 
 
 def _st(**kw: Any) -> dict[str, Any]:
@@ -76,6 +76,9 @@ CASES: list[tuple[str, dict[str, Any], str]] = [
                         verification=_ver(True), attempts=1), "reporting"),
     ("13 retry", _st(proposed_action=PA, approval=_ap(), executed_action=_ex(),
                      verification=_ver(False), attempts=1), "diagnosis"),
+    ("15 inconclusive", _st(proposed_action=PA, approval=_ap(), executed_action=_ex(),
+                             verification=_ver(False, inconclusive=True), attempts=1),
+     "escalate"),
     ("14 out of attempts", _st(proposed_action=PA, approval=_ap(), executed_action=_ex(),
                                verification=_ver(False), attempts=2), "escalate"),
 ]

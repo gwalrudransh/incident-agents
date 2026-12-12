@@ -172,3 +172,12 @@ async def test_execute_fix_is_idempotent(n: int) -> None:
     state = g.get_state(CFG).values
     out = await make_execute_fix(deps)(state)
     assert out == {} and len(rec.writes) == n
+
+
+async def test_telemetry_outage_still_reaches_a_report() -> None:
+    sc = bad_deploy()
+    sc.loki_down = sc.prom_down = True
+    rec = Recorder()
+    out = await _graph(sc, rec).ainvoke(_start(), CFG)
+    assert out["report"] and out["errors"] and rec.writes == []
+    assert out["incident"].status is IncidentStatus.escalated

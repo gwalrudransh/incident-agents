@@ -58,6 +58,16 @@ async def test_loki_down_records_error_and_returns_metric_evidence() -> None:
     assert any(e.kind == "metric_anomaly" for e in ev)
 
 
+async def test_prometheus_down_records_one_error_and_keeps_log_and_change_evidence() -> None:
+    sc = bad_deploy()
+    sc.prom_down = True
+    ev, errors = await _evidence(sc)
+    assert [e.message for e in errors] == ["query_range: ConnectError: prometheus down"]
+    assert {e.kind for e in ev} == {"log_anomaly", "change_event"}
+    # stop querying a backend after it fails once (each failure already cost retries)
+    assert sc.prom_calls == 3  # first query: 1 try + 2 retries, then no more
+
+
 def test_growth_detected_without_a_baseline_window() -> None:
     # a freshly started service has no data before the window: compare against the first point
     from incident_system.agents.investigation import _metric_anomaly  # pyright: ignore[reportPrivateUsage]

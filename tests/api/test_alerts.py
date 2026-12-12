@@ -37,3 +37,19 @@ async def test_chaos_proxy_forwards_to_chaos_service(api: Api) -> None:
     assert (await api.client.post("/chaos/bad_deploy")).status_code == 200
     assert (await api.client.post("/chaos/reset")).status_code == 200
     assert api.chaos_calls == ["POST /faults/bad_deploy", "POST /faults/reset"]
+
+
+async def test_still_firing_alert_after_reject_attaches_instead_of_reopening(api: Api) -> None:
+    first = (await api.client.post("/alerts", json=am_payload())).json()["incident_id"]
+    await api.runner.wait_idle()
+    h = (await api.client.get(f"/incidents/{first}")).json()["pending_approval"]["args_hash"]
+    await api.client.post(f"/incidents/{first}/approval",
+                          json={"decision": "reject", "reason": "", "args_hash": h})
+    await api.runner.wait_idle()
+    # Alertmanager re-sends the still-firing alert a minute later
+    r = await api.client.post("/alerts", json=am_payload())
+    assert r.status_code == 200 and r.json() == {"incident_id": first, "attached": True}
+    # once it resolves, a new firing is a new incident
+    await api.client.post("/alerts", json=am_payload(status="resolved"))
+    r = await api.client.post("/alerts", json=am_payload())
+    assert r.status_code == 202 and r.json()["incident_id"] != first

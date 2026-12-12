@@ -56,20 +56,25 @@ async def verification_node(state: IncidentState, deps: AgentDeps) -> dict[str, 
         if all(c["ok"] for c in checks) and waited >= s.verification_settle_seconds / 2:
             break
     passed = bool(checks) and all(c["ok"] for c in checks)
+    # failing only because the checks couldn't run is not evidence the fix was wrong
+    inconclusive = not passed and bool(errors)
     hyps = state.get("hypotheses", [])
     pa = state.get("proposed_action")
-    if not passed and pa is not None:
+    if not passed and not inconclusive and pa is not None:
         hyps = [h.model_copy(update={"rejected": True}) if h.id == pa.hypothesis_id else h
                 for h in hyps]
     status = IncidentStatus.resolved if passed else IncidentStatus.verifying
     return {
-        "verification": VerificationResult(passed=passed, checks=checks, attempt=attempt),
+        "verification": VerificationResult(passed=passed, checks=checks, attempt=attempt,
+                                           inconclusive=inconclusive),
         "attempts": attempt,
         "hypotheses": hyps,
         "incident": inc.model_copy(update={"status": status}),
         "errors": errors,
         "timeline": [event(deps.now(), AGENT, "verification",
-                           f"attempt {attempt}: {'passed' if passed else 'failed'} - "
+                           f"attempt {attempt}: "
+                           f"{'passed' if passed else 'inconclusive' if inconclusive else 'failed'}"
+                           " - "
                            + ", ".join(f"{c['check']}={'ok' if c['ok'] else 'FAIL'}"
                                        for c in checks))],
     }

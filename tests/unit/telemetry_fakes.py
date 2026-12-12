@@ -25,6 +25,8 @@ class Scenario:
         default_factory=dict[str, list[tuple[datetime, float]]])  # substring of promql -> points
     changes: list[chg.ChangeEvent] = field(default_factory=list[chg.ChangeEvent])
     loki_down: bool = False
+    prom_down: bool = False
+    prom_calls: int = 0
     alert_firing: bool = False
 
 
@@ -54,6 +56,10 @@ def tools_for(sc: Scenario) -> list[Tool[Any]]:
         return loki.LogBatch(lines=src, truncated=False)
 
     async def query_range(a: prometheus.QueryRangeArgs) -> list[prometheus.Series]:
+        sc.prom_calls += 1
+        if sc.prom_down:
+            import httpx
+            raise httpx.ConnectError("prometheus down")
         for key, pts in sc.metrics.items():
             if key in a.promql:
                 return [prometheus.Series(labels={}, points=pts)]

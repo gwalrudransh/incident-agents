@@ -44,10 +44,20 @@ class IncidentRunner:
         n = 0
         for incident_id in await self._repo.unfinished_ids():
             detail = await self._repo.get(incident_id)
-            if detail is None or detail.status == IncidentStatus.awaiting_approval:
+            if detail is None:
                 continue
             snap = await self._graph.aget_state(_cfg(incident_id))
-            if not snap.values:
+            if snap.interrupts:
+                # paused at the gate; if a decision was stored before a crash, apply it now
+                pending = snap.interrupts[0].value
+                rec = await self._repo.get_approval(incident_id, pending["proposed_action"]["id"])
+                if rec is None:
+                    if detail.status != IncidentStatus.awaiting_approval:
+                        await self._set_status(incident_id, IncidentStatus.awaiting_approval)
+                    continue
+                self.resume(incident_id, {"decision": rec.decision, "approver": rec.approver,
+                                          "reason": rec.reason, "args_hash": rec.args_hash})
+            elif not snap.values:
                 self._spawn(incident_id, {"incident": Incident.model_validate(detail.incident)})
             elif snap.next:
                 self._spawn(incident_id, None)

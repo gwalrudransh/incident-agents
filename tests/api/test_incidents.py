@@ -1,8 +1,10 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 
 from incident_system.db.repo import IncidentRepo
+from incident_system.models import ApprovalRecord, IncidentStatus
 from tests.api.conftest import Api, am_payload
 from tests.unit.fakes import alert, incident
 
@@ -60,3 +62,21 @@ async def test_resume_unfinished_continues_cut_off_runs(api: Api, repo: Incident
     assert (await api.client.get("/incidents/inc-1")).json()["status"] == "awaiting_approval"
     # paused for a human: a second startup leaves it alone
     assert await api.runner.resume_unfinished() == 0
+
+
+async def test_restart_after_approval_recorded_but_not_applied_resumes_it(
+    api: Api, repo: IncidentRepo
+) -> None:
+    # crash window: the decision is stored and status set, but the graph never resumed
+    inc_id = (await api.client.post("/alerts", json=am_payload())).json()["incident_id"]
+    await api.runner.wait_idle()
+    pending = await api.runner.pending_approval(inc_id)
+    assert pending is not None
+    await repo.record_approval(inc_id, ApprovalRecord(
+        action_id=pending["proposed_action"]["id"], decision="approve", approver="operator",
+        reason="", args_hash=pending["args_hash"], decided_at=datetime.now(UTC)))
+    await repo.update_status(inc_id, IncidentStatus.remediating)
+    assert await api.runner.resume_unfinished() == 1
+    await api.runner.wait_idle()
+    assert (await api.client.get(f"/incidents/{inc_id}")).json()["status"] == "resolved"
+    assert len(api.rec.writes) == 1

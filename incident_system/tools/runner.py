@@ -116,8 +116,12 @@ class ToolRunner:
         started = time.perf_counter()
         result = await self._run(name, args, approval)
         attempt = 0
+        tool = self._tools.get(name)
+        # writes are never retried: a timed-out write may have happened, and one approval
+        # must mean at most one attempt
+        retries = 0 if tool is not None and tool.cls is ToolClass.write_high else self._retries
         while not result.ok and result.error and result.error.retryable \
-                and attempt < self._retries:
+                and attempt < retries:
             await asyncio.sleep(self._backoff_s * 2**attempt)
             attempt += 1
             result = await self._run(name, args, approval)

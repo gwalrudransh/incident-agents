@@ -49,3 +49,13 @@ async def test_reject_escalates(api: Api) -> None:
     await api.runner.wait_idle()
     assert (await api.client.get(f"/incidents/{inc_id}")).json()["status"] == "escalated"
     assert api.rec.writes == []
+
+
+async def test_approver_name_is_recorded(api: Api) -> None:
+    inc_id, h = await _paused(api)
+    r = await api.client.post(f"/incidents/{inc_id}/approval", json={
+        "decision": "approve", "reason": "auto", "args_hash": h, "approver": "eval-harness"})
+    assert r.status_code == 202
+    await api.runner.wait_idle()
+    timeline = (await api.client.get(f"/incidents/{inc_id}")).json()["state"]["timeline"]
+    assert any(t["message"] == "approve by eval-harness" for t in timeline)

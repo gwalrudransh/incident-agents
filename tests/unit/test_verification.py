@@ -40,6 +40,9 @@ async def test_verification_fail_rejects_hypothesis() -> None:
     assert out["hypotheses"][0].rejected
 
 
-async def test_missing_metrics_count_as_failed_check() -> None:
+async def test_telemetry_outage_is_inconclusive_not_a_failed_fix() -> None:
+    # Prometheus unreachable says nothing about the fix: don't reject the hypothesis
     out = await verification_node(_state(), make_deps([]))  # type: ignore[arg-type]
     assert not out["verification"].passed and out["errors"]
+    assert out["verification"].inconclusive
+    assert not out["hypotheses"][0].rejected

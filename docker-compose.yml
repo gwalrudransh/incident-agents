@@ -1,5 +1,6 @@
 # `make up` (or `docker compose up -d --build`) starts everything with LLM_MODE=mock.
-# Dashboard :5173, API :8000, chaos :8090, Grafana :3000, Prometheus :9090
+# Dashboard :5173, API :8000, chaos :8090, Grafana :3000, Prometheus :9090.
+# Ports bind to 127.0.0.1 only: the API and chaos-svc have no authentication (demo).
 
 x-demo: &demo
   build: ./demo
@@ -15,7 +16,7 @@ services:
   postgres:
     image: postgres:16-alpine
     environment: {POSTGRES_USER: incident, POSTGRES_PASSWORD: incident, POSTGRES_DB: incident}
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U incident"]
       interval: 2s
@@ -25,7 +26,7 @@ services:
     build: .
     image: incident-api:latest
     restart: unless-stopped
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     environment:
       LLM_MODE: ${LLM_MODE:-mock}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -42,14 +43,14 @@ services:
     build: ./dashboard
     image: incident-dashboard:latest
     restart: unless-stopped
-    ports: ["5173:5173"]
+    ports: ["127.0.0.1:5173:5173"]
     depends_on: [incident-api]
 
   shop-api:
     <<: *demo
     command: uvicorn demo.shop_api.app:app --host 0.0.0.0 --port 8000
     environment: {<<: *demo-env, SERVICE_NAME: shop-api}
-    ports: ["8080:8000"]
+    ports: ["127.0.0.1:8080:8000"]
 
   orders-svc:
     <<: *demo
@@ -65,7 +66,7 @@ services:
     <<: *demo
     command: uvicorn demo.chaos_svc.app:app --host 0.0.0.0 --port 8090
     environment: {<<: *demo-env, SERVICE_NAME: chaos-svc}
-    ports: ["8090:8090"]
+    ports: ["127.0.0.1:8090:8090"]
 
   loadgen:
     <<: *demo
@@ -76,19 +77,19 @@ services:
   prometheus:
     image: prom/prometheus:v3.8.0
     volumes: ["./demo/prometheus:/etc/prometheus:ro"]
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
 
   alertmanager:
     image: prom/alertmanager:v0.29.0
     volumes: ["./demo/alertmanager:/etc/alertmanager:ro"]
     command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
-    ports: ["9093:9093"]
+    ports: ["127.0.0.1:9093:9093"]
 
   loki:
     image: grafana/loki:3.6.0
     volumes: ["./demo/loki/loki.yml:/etc/loki/local-config.yaml:ro"]
     command: ["-config.file=/etc/loki/local-config.yaml"]
-    ports: ["3100:3100"]
+    ports: ["127.0.0.1:3100:3100"]
 
   grafana:
     image: grafana/grafana:12.3.0
@@ -99,4 +100,4 @@ services:
     volumes:
       - ./demo/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./demo/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]

@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -14,6 +14,7 @@ from incident_system.models import Incident
 
 router = APIRouter()
 _intake_lock = asyncio.Lock()  # dedupe + create must not interleave for the same alert
+REOPEN_COOLDOWN = timedelta(minutes=30)
 SCENARIOS = {"bad_deploy", "db_pool", "slow_upstream", "memory_leak", "flapping", "reset"}
 
 
@@ -35,7 +36,10 @@ async def receive_alerts(payload: dict[str, Any], request: Request,
     if not firing:
         return AlertAck(incident_id=None, attached=False)
     async with _intake_lock:
-        existing = await c.repo.find_open_by_fingerprints([a.fingerprint for a in firing])
+        fps = [a.fingerprint for a in firing]
+        existing = (await c.repo.find_open_by_fingerprints(fps)
+                    or await c.repo.find_recently_closed_by_fingerprints(
+                        fps, since=now - REOPEN_COOLDOWN))
         if existing is not None:
             await c.repo.attach_alerts(existing.id, firing)
             return AlertAck(incident_id=existing.id, attached=True)

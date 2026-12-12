@@ -146,6 +146,7 @@ class VerificationResult(BaseModel):
     passed: bool
     checks: list[dict[str, Any]]
     attempt: int
+    inconclusive: bool = False  # telemetry unreachable: no verdict on the fix
 
 
 class TimelineEvent(BaseModel):

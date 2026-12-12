@@ -45,8 +45,11 @@ Root-cause accuracy, resolution success rate, false alarm rate, recovery time (M
 ## Commands
 
 - Install: `uv sync`
-- Unit/graph/API tests: `make test`
-- Integration tests (needs `make up`): `make test-integration`
-- Lint + type check: `make lint`
-- Run the stack: `make up` (dashboard :5173, API :8000, Grafana :3000), stop: `make down`
-- Evaluation: `make eval`
+- Unit and graph tests (no services): `make test`
+- API and repository tests (Postgres on :5432, or set `TEST_DATABASE_URL`; they drop the schema, so never point them at the stack's database while it runs): `make test-integration`
+- Fault tests against the running stack: `make test-demo`
+- Browser test: `cd dashboard && npx playwright test` (stack running; `PW_CHROME_PATH` to use an installed Chrome)
+- Lint + type check: `make lint` (ruff on incident_system, tests, demo, eval; pyright strict on incident_system)
+- Run the stack: `make up` (dashboard :5173, API :8000, chaos :8090, Grafana :3000, Prometheus :9090), stop: `make down`
+- Evaluation: `make eval` (stack running; ~9 min per scenario run because of the cooldown between faults)
+- Schema changes: add an Alembic revision under `incident_system/db/migrations/versions/`

@@ -19,7 +19,6 @@ from incident_system.db.repo import (
     PostgresAudit,
     PostgresLLMSink,
     create_engine_and_session,
-    init_schema,
 )
 from incident_system.graph.build import build_graph
 from incident_system.graph.deps import AgentDeps
@@ -44,7 +43,7 @@ class Container:
 async def build_container(settings: Settings, stack: AsyncExitStack) -> Container:
     engine, session = create_engine_and_session(settings.database_url)
     stack.push_async_callback(engine.dispose)
-    await init_schema(engine)
+    # schema comes from `alembic upgrade head` (run by the container before the server)
     repo = IncidentRepo(session)
     await repo.load_runbooks(RUNBOOKS)
     http = await stack.enter_async_context(httpx.AsyncClient(timeout=10))

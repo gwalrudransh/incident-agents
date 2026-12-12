@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import aliased
 
 from incident_system.db.models import (
     AlertEventRow,
@@ -107,6 +108,28 @@ class IncidentRepo:
             )).scalar_one_or_none()
             return Incident.model_validate(row.incident_json) if row else None
 
+    async def find_recently_closed_by_fingerprints(
+        self, fps: list[str], *, since: datetime
+    ) -> Incident | None:
+        """An escalated or false-alarm incident whose alert has not resolved since it opened.
+
+        Alertmanager keeps re-sending a firing alert; after a human rejected the fix (or it was
+        judged a false alarm) those repeats belong to that incident, not to a new run."""
+        res = aliased(AlertEventRow)
+        resolved_since_open = (
+            select(res.id).where(res.fingerprint.in_(fps), res.status == "resolved",
+                                 res.at > IncidentRow.opened_at).exists())
+        async with self._session() as s:
+            row = (await s.execute(
+                select(IncidentRow).join(AlertEventRow, AlertEventRow.incident_id == IncidentRow.id)
+                .where(AlertEventRow.fingerprint.in_(fps),
+                       IncidentRow.status.in_([IncidentStatus.escalated.value,
+                                               IncidentStatus.false_alarm.value]),
+                       IncidentRow.opened_at >= since, ~resolved_since_open)
+                .order_by(IncidentRow.opened_at.desc()).limit(1)
+            )).scalar_one_or_none()
+            return Incident.model_validate(row.incident_json) if row else None
+
     async def update_status(self, incident_id: str, status: IncidentStatus) -> None:
         async with self._session.begin() as s:
             await s.execute(update(IncidentRow).where(IncidentRow.id == incident_id)
@@ -186,6 +209,11 @@ class IncidentRepo:
                 incident_id=incident_id, **rec.model_dump()).on_conflict_do_nothing()
                 .returning(ApprovalRow.action_id))
             return res.scalar_one_or_none() is not None
+
+    async def get_approval(self, incident_id: str, action_id: str) -> ApprovalRecord | None:
+        async with self._session() as s:
+            row = await s.get(ApprovalRow, (incident_id, action_id))
+            return ApprovalRecord.model_validate(row, from_attributes=True) if row else None
 
     # ---- observability ---------------------------------------------------------------------
     async def record_audit(self, entry: AuditEntry) -> None:

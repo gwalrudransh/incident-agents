@@ -161,3 +161,19 @@ def test_redacted_args_are_json_safe() -> None:
     out = redact({"start": datetime(2026, 12, 12, tzinfo=UTC), "nested": {"password": "x"}})
     json.dumps(out)
     assert out["start"] == "2026-12-12T00:00:00+00:00"
+
+
+async def test_write_tool_never_retried_even_on_retryable_error() -> None:
+    # one approval = at most one write attempt; a timed-out restart may already have happened
+    attempts: list[int] = []
+
+    async def restart(a: RestartArgs) -> str:
+        attempts.append(1)
+        raise httpx.ReadTimeout("slow")
+
+    runner = ToolRunner([Tool("restart_service", ToolClass.write_high, RestartArgs, restart,
+                              action=ActionType.restart_service)], InMemoryAudit(), backoff_s=0)
+    args = {"service": "payments-svc"}
+    res = await runner.run("restart_service", args, incident_id="i", agent="a",
+                           approval=_approval(args))
+    assert not res.ok and len(attempts) == 1

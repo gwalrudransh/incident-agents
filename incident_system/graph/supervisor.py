@@ -52,6 +52,8 @@ def route(state: IncidentState, settings: Settings) -> tuple[NodeName, int, dict
         return "verification", 11, {}
     if verification.passed:
         return "reporting", 12, {}
+    if verification.inconclusive:  # can't tell if the fix worked: a human decides
+        return "escalate", 15, {}
     if state.get("attempts", 0) < settings.max_verification_attempts:
         return "diagnosis", 13, dict(_CLEAR_ATTEMPT)
     return "escalate", 14, {}

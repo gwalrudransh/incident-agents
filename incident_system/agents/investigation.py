@@ -97,11 +97,15 @@ async def investigation_node(state: IncidentState, deps: AgentDeps) -> dict[str,
                           c.first_seen, c.count, f"loki:{c.service}:{c.template[:80]}",
                           0.9 if new else 0.7))
 
-    # metrics
+    # metrics: stop after the first failure (circuit breaker; each failure already retried)
+    prom_ok = True
     for svc in services:
         for name, (tmpl, kind, threshold, wording) in METRICS.items():
+            if not prom_ok:
+                break
             series: list[Series] | None = await run("query_range", {
                 "promql": tmpl.replace("{svc}", svc), "start": start - window, "end": now})
+            prom_ok = series is not None
             hit = _metric_anomaly(series or [], kind, threshold, start)
             if hit:
                 peak, first = hit
