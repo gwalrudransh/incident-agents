@@ -35,6 +35,7 @@ test("bad deploy end to end", async ({ page, request }) => {
   await expect(status).toHaveText("Awaiting approval", { timeout: 150_000 });
   await expect(page.getByText(/bad deploy in orders-svc/)).toBeVisible();
   await expect(page.getByTestId("approval")).toContainText("to_version=1.2");
+  await expect(page.getByTestId("approval")).toContainText("Written by the AI model. Check it before you approve.");
   await shot(page);
 
   await page.getByRole("button", { name: "Approve fix" }).click();

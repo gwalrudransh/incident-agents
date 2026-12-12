@@ -31,6 +31,7 @@ export function ApprovalPanel({ incidentId, action, argsHash, onDecided }: {
         <dt>Blast radius</dt><dd>{action.blast_radius}</dd>
         <dt>How to undo</dt><dd>{action.rollback_plan}</dd>
       </dl>
+      <p className="provenance">Written by the AI model. Check it before you approve.</p>
       <div className="decide">
         <button className="approve" disabled={busy} onClick={() => send("approve")}>Approve fix</button>
         <button className="reject" disabled={busy} onClick={() => send("reject")}>Reject and escalate</button>

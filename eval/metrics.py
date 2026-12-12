@@ -30,7 +30,8 @@ def _rate(hits: int, total: int) -> float:
 
 
 def root_cause_accuracy(runs: Sequence[RunResult]) -> tuple[float, float]:
-    scored = [r for r in runs if r.raised and r.expected_failure_mode is not None]
+    # a real fault that never raised an incident is a miss, not left out
+    scored = [r for r in runs if r.expected_failure_mode is not None]
     top1 = sum(1 for r in scored if r.ranked_failure_modes[:1] == [r.expected_failure_mode])
     top3 = sum(1 for r in scored if r.expected_failure_mode in r.ranked_failure_modes[:3])
     return _rate(top1, len(scored)), _rate(top3, len(scored))

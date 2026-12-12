@@ -53,3 +53,12 @@ async def test_report_records_approver() -> None:
 async def test_non_terminal_status_becomes_escalated() -> None:
     out = await reporting_node(_state(IncidentStatus.verifying), make_deps())  # type: ignore[arg-type]
     assert out["incident"].status is IncidentStatus.escalated
+
+
+async def test_summary_reads_as_plain_prose() -> None:
+    h = H.model_copy(update={"mechanism": "A recent deploy of orders-svc introduced errors."})
+    state = _state() | {"hypotheses": [h]}
+    out = await reporting_node(state, make_deps(repo=FakeRepo()))  # type: ignore[arg-type]
+    summary = out["report"].split("## Summary\n", 1)[1].split("\n", 1)[0]
+    assert ".." not in summary
+    assert "_" not in summary  # snake_case would render as italics in markdown

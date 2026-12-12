@@ -78,7 +78,8 @@ def make_approval_gate(deps: AgentDeps) -> Node:
             reason="approval did not match the proposed action" if stale and approved
             else str(decision.get("reason", "")),
             args_hash=expected, decided_at=deps.now())
-        status = IncidentStatus.remediating if rec.decision == "approve" else inc.status
+        status = (IncidentStatus.remediating if rec.decision == "approve"
+                  else IncidentStatus.escalated)
         return {"approval": rec, "incident": inc.model_copy(update={"status": status}),
                 "timeline": [event(deps.now(), "approval", rec.decision,
                                    f"{rec.decision} by {rec.approver}")]}

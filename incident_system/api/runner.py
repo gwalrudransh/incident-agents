@@ -98,6 +98,7 @@ class IncidentRunner:
             self._active[incident_id] -= 1
             if not self._active[incident_id]:
                 del self._active[incident_id]
+                self._locks.pop(incident_id, None)  # no run holds or waits on it any more
             detail = await self._repo.get(incident_id)
             # "end" tells live streams the run has stopped (finished or paused for approval)
             self._bus.publish(incident_id, {"type": "end",

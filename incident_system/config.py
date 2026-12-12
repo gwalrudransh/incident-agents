@@ -12,6 +12,7 @@ class Settings(BaseSettings):
 
     llm_mode: Literal["mock", "claude"] = "mock"
     claude_model: str = "claude-opus-5-5"
+    llm_timeout_s: float = 60.0  # per Claude request; the SDK default is 10 minutes
     anthropic_api_key: SecretStr | None = None
 
     database_url: str = "postgresql+psycopg://incident:incident@localhost:5432/incident"
