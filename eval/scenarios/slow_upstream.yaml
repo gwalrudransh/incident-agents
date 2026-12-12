@@ -1,0 +1,8 @@
+name: slow_upstream
+fault: slow_upstream
+alert: PaymentsUpstreamSlow
+expected:
+  is_false_alarm: false
+  severity: SEV2
+  failure_mode: slow_upstream
+  action: set_service_config

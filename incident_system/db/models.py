@@ -1,0 +1,98 @@
+"""SQLAlchemy tables: incidents and their alerts, approvals, audit log, LLM calls, runbooks."""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, Computed, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class IncidentRow(Base):
+    __tablename__ = "incidents"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    service: Mapped[str] = mapped_column(String, index=True)
+    severity: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, index=True)
+    is_false_alarm: Mapped[bool] = mapped_column(default=False)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_mode: Mapped[str | None] = mapped_column(String)
+    root_cause: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(String)
+    report: Mapped[str | None] = mapped_column(Text)
+    incident_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    state_json: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    search: Mapped[Any] = mapped_column(TSVECTOR, Computed(
+        "to_tsvector('english', coalesce(service,'') || ' ' || coalesce(failure_mode,'') || ' ' "
+        "|| coalesce(root_cause,'') || ' ' || coalesce(summary,''))", persisted=True))
+    __table_args__ = (Index("ix_incidents_search", "search", postgresql_using="gin"),)
+
+
+class AlertEventRow(Base):
+    __tablename__ = "alert_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str | None] = mapped_column(ForeignKey("incidents.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonType)
+
+
+class ApprovalRow(Base):
+    __tablename__ = "approvals"
+    # one decision per action per incident (action ids repeat across incidents)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), primary_key=True)
+    action_id: Mapped[str] = mapped_column(String, primary_key=True)
+    decision: Mapped[str] = mapped_column(String)
+    approver: Mapped[str] = mapped_column(String)
+    reason: Mapped[str] = mapped_column(Text)
+    args_hash: Mapped[str] = mapped_column(String)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuditRow(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str] = mapped_column(String, index=True)
+    agent: Mapped[str] = mapped_column(String)
+    tool: Mapped[str] = mapped_column(String, index=True)
+    args_redacted: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    ok: Mapped[bool]
+    error_type: Mapped[str | None] = mapped_column(String)
+    latency_ms: Mapped[float] = mapped_column(Float)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LLMCallRow(Base):
+    __tablename__ = "llm_calls"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str] = mapped_column(String, index=True)
+    agent: Mapped[str] = mapped_column(String)
+    task: Mapped[str] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String)
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    cost_usd: Mapped[float] = mapped_column(Float)
+    latency_ms: Mapped[float] = mapped_column(Float)
+    ok: Mapped[bool]
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RunbookRow(Base):
+    __tablename__ = "runbooks"
+    slug: Mapped[str] = mapped_column(String, primary_key=True)
+    title: Mapped[str] = mapped_column(String)
+    body: Mapped[str] = mapped_column(Text)
+    search: Mapped[Any] = mapped_column(TSVECTOR, Computed(
+        "setweight(to_tsvector('english', coalesce(title,'')), 'A') || "
+        "setweight(to_tsvector('english', coalesce(body,'')), 'B')", persisted=True))
+    __table_args__ = (Index("ix_runbooks_search", "search", postgresql_using="gin"),)

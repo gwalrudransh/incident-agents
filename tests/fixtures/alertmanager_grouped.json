@@ -1,0 +1,22 @@
+{
+  "receiver": "incident-api",
+  "status": "firing",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "OrdersHighErrorRate", "service": "orders-svc", "impact": "partial", "urgency": "high"},
+      "annotations": {"summary": "orders-svc 5xx rate above 5%"},
+      "startsAt": "2026-12-12T10:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "aaa111"
+    },
+    {
+      "status": "resolved",
+      "labels": {"alertname": "ShopCheckoutErrors", "service": "shop-api"},
+      "annotations": {},
+      "startsAt": "2026-12-12T09:58:00Z",
+      "endsAt": "2026-12-12T10:01:00Z",
+      "fingerprint": "bbb222"
+    }
+  ]
+}
