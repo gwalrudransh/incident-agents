@@ -7,9 +7,11 @@ dependencies = [
     "alembic>=1.20.1",
     "anthropic>=2.20.0",
     "fastapi>=0.168.0",
+    "fastembed>=0.9.1",
     "httpx>=0.29.0",
     "langgraph>=1.3.2",
     "langgraph-checkpoint-postgres>=3.3.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -32,8 +34,9 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs Postgres (localhost:5432)",
     "demo: needs the full docker compose stack (make up)",
+    "model: needs Postgres with pgvector and the embedding model (downloads ~130 MB once)",
 ]
-addopts = "-m 'not integration and not demo'"
+addopts = "-m 'not integration and not demo and not model'"
 
 [tool.pyright]
 include = ["incident_system", "tests"]

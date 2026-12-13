@@ -1,5 +1,6 @@
 """FastAPI app: wiring for production (lifespan) or a ready-made Container (tests)."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ from incident_system.db.repo import (
 from incident_system.graph.build import build_graph
 from incident_system.graph.deps import AgentDeps
 from incident_system.llm.factory import get_llm
+from incident_system.rag.embedder import FastEmbedder
+from incident_system.rag.retriever import KnowledgeIndex, Retriever
 from incident_system.tools.knowledge import build_knowledge_tools
 from incident_system.tools.remediation import build_write_tools
 from incident_system.tools.runner import ToolRunner
@@ -38,6 +41,7 @@ class Container:
     bus: EventBus
     http: httpx.AsyncClient
     settings: Settings
+    index: KnowledgeIndex | None = None
 
 
 async def build_container(settings: Settings, stack: AsyncExitStack) -> Container:
@@ -50,14 +54,18 @@ async def build_container(settings: Settings, stack: AsyncExitStack) -> Containe
     pg_url = settings.database_url.replace("postgresql+psycopg://", "postgresql://")
     saver = await stack.enter_async_context(AsyncPostgresSaver.from_conn_string(pg_url))
     await saver.setup()
+    embedder = (FastEmbedder(settings.embedding_model)
+                if settings.retrieval_mode != "keyword" else None)
+    index = KnowledgeIndex(repo, embedder) if embedder else None
+    retriever = Retriever(repo, embedder, settings.retrieval_mode)
     tools = ToolRunner(
         build_read_tools(settings, http) + build_write_tools(settings, http)
-        + build_knowledge_tools(repo), PostgresAudit(repo))
+        + build_knowledge_tools(retriever), PostgresAudit(repo))
     deps = AgentDeps(llm=get_llm(settings, PostgresLLMSink(repo)), tools=tools, repo=repo,
                      settings=settings, now=lambda: datetime.now(UTC))
     bus = EventBus()
-    runner = IncidentRunner(build_graph(deps, saver), repo, bus)
-    return Container(repo=repo, runner=runner, bus=bus, http=http, settings=settings)
+    runner = IncidentRunner(build_graph(deps, saver), repo, bus, index=index)
+    return Container(repo=repo, runner=runner, bus=bus, http=http, settings=settings, index=index)
 
 
 def create_app(container: Container | None = None) -> FastAPI:
@@ -69,6 +77,8 @@ def create_app(container: Container | None = None) -> FastAPI:
             c = container or await build_container(get_settings(), stack)
             app.state.container = c
             if container is None:
+                if c.index is not None:  # first start downloads the model: don't hold up startup
+                    stack.callback(asyncio.ensure_future(c.index.sync()).cancel)
                 await c.runner.resume_unfinished()
             yield
             await c.runner.wait_idle()

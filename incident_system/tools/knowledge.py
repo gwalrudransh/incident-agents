@@ -1,12 +1,11 @@
-"""Read tools over runbooks and past incidents (keyword search in Postgres for the Focused
-version; the Full version swaps in hybrid vector search behind the same tool names)."""
+"""Read tools over runbooks and past incidents: hybrid search (keywords plus meaning)."""
 
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from incident_system.db.repo import IncidentRepo
 from incident_system.models import Reference
+from incident_system.rag.retriever import Retriever
 from incident_system.tools.runner import Tool, ToolClass
 
 
@@ -21,12 +20,12 @@ class PastIncidentSearchArgs(BaseModel):
     limit: int = Field(default=3, ge=1, le=10)
 
 
-def build_knowledge_tools(repo: IncidentRepo) -> list[Tool[Any]]:
+def build_knowledge_tools(retriever: Retriever) -> list[Tool[Any]]:
     async def search_runbooks(a: RunbookSearchArgs) -> list[Reference]:
-        return await repo.search_runbooks(a.query, a.limit)
+        return await retriever.search_runbooks(a.query, a.limit)
 
     async def search_past_incidents(a: PastIncidentSearchArgs) -> list[Reference]:
-        return await repo.search_past_incidents(a.query, a.service, a.limit)
+        return await retriever.search_past_incidents(a.query, a.service, a.limit)
 
     return [
         Tool("search_runbooks", ToolClass.read, RunbookSearchArgs, search_runbooks),

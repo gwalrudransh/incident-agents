@@ -16,6 +16,7 @@ from incident_system.api.events import EventBus
 from incident_system.db.repo import IncidentRepo
 from incident_system.graph.state import state_to_json
 from incident_system.models import Incident, IncidentStatus, TimelineEvent
+from incident_system.rag.retriever import KnowledgeIndex
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +26,9 @@ def _cfg(incident_id: str) -> Any:
 
 
 class IncidentRunner:
-    def __init__(self, graph: Any, repo: IncidentRepo, bus: EventBus) -> None:
+    def __init__(self, graph: Any, repo: IncidentRepo, bus: EventBus,
+                 index: KnowledgeIndex | None = None) -> None:
+        self._index = index
         self._graph = graph
         self._repo = repo
         self._bus = bus
@@ -99,6 +102,8 @@ class IncidentRunner:
             if not self._active[incident_id]:
                 del self._active[incident_id]
                 self._locks.pop(incident_id, None)  # no run holds or waits on it any more
+            if self._index is not None:
+                await self._index.sync()  # a newly resolved incident becomes searchable
             detail = await self._repo.get(incident_id)
             # "end" tells live streams the run has stopped (finished or paused for approval)
             self._bus.publish(incident_id, {"type": "end",

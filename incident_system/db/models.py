@@ -3,11 +3,13 @@
 from datetime import datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector  # pyright: ignore[reportMissingTypeStubs]
 from sqlalchemy import JSON, Computed, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 JsonType = JSON().with_variant(JSONB(), "postgresql")
+EMBEDDING_DIM = 384  # BAAI/bge-small-en-v1.5
 
 
 class Base(DeclarativeBase):
@@ -33,7 +35,12 @@ class IncidentRow(Base):
     search: Mapped[Any] = mapped_column(TSVECTOR, Computed(
         "to_tsvector('english', coalesce(service,'') || ' ' || coalesce(failure_mode,'') || ' ' "
         "|| coalesce(root_cause,'') || ' ' || coalesce(summary,''))", persisted=True))
-    __table_args__ = (Index("ix_incidents_search", "search", postgresql_using="gin"),)
+    embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    __table_args__ = (
+        Index("ix_incidents_search", "search", postgresql_using="gin"),
+        Index("ix_incidents_embedding", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
+    )
 
 
 class AlertEventRow(Base):
@@ -96,3 +103,25 @@ class RunbookRow(Base):
         "setweight(to_tsvector('english', coalesce(title,'')), 'A') || "
         "setweight(to_tsvector('english', coalesce(body,'')), 'B')", persisted=True))
     __table_args__ = (Index("ix_runbooks_search", "search", postgresql_using="gin"),)
+
+
+class RunbookChunkRow(Base):
+    """One section of a runbook: the unit that keyword and vector search return."""
+
+    __tablename__ = "runbook_chunks"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # "<runbook slug>#<section>"
+    slug: Mapped[str] = mapped_column(String, ForeignKey("runbooks.slug", ondelete="CASCADE"),
+                                      index=True)
+    title: Mapped[str] = mapped_column(String)
+    heading: Mapped[str] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)
+    embed_text: Mapped[str] = mapped_column(Text)
+    search: Mapped[Any] = mapped_column(TSVECTOR, Computed(
+        "setweight(to_tsvector('english', coalesce(title,'') || ' ' || coalesce(heading,'')), 'A')"
+        " || setweight(to_tsvector('english', coalesce(text,'')), 'B')", persisted=True))
+    embedding: Mapped[Any] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
+    __table_args__ = (
+        Index("ix_runbook_chunks_search", "search", postgresql_using="gin"),
+        Index("ix_runbook_chunks_embedding", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
+    )

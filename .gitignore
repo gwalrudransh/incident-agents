@@ -10,3 +10,4 @@ dist/
 eval/results.json
 eval/runs.jsonl
 dashboard/tsconfig.tsbuildinfo
+.fastembed-cache/

@@ -1,0 +1,93 @@
+# Labelled queries: what an engineer or an alert might type, and the runbook that answers it.
+# The first query of each runbook is the exact text the research agent builds from an alert;
+# the rest are paraphrases that share few words with the runbook.
+- query: "orders-svc OrdersHighErrorRate orders-svc 5xx rate above 5%"
+  expected: runbooks/bad-deploy.md
+- query: "customers are getting server errors since the new version went out an hour ago"
+  expected: runbooks/bad-deploy.md
+- query: "failures line up with the release of version 1.3 and we need to undo it"
+  expected: runbooks/bad-deploy.md
+- query: "orders-svc OrdersDbPoolSaturated orders-svc waits >100ms for DB connections"
+  expected: runbooks/db-pool-exhaustion.md
+- query: "requests queue up waiting for a free database session even though the database itself is fast"
+  expected: runbooks/db-pool-exhaustion.md
+- query: "timeout acquiring connection from pool"
+  expected: runbooks/db-pool-exhaustion.md
+- query: "payments-svc PaymentsUpstreamSlow payment gateway latency above 500ms"
+  expected: runbooks/slow-upstream.md
+- query: "checkout is sluggish because the external payment provider takes too long to answer"
+  expected: runbooks/slow-upstream.md
+- query: "third party dependency responding slowly and our calls hit their timeout"
+  expected: runbooks/slow-upstream.md
+- query: "payments-svc PaymentsMemoryHigh payments-svc memory above 200MB"
+  expected: runbooks/memory-leak.md
+- query: "container keeps getting killed by the kernel after its footprint grows for hours"
+  expected: runbooks/memory-leak.md
+- query: "resident set size ramps steadily until the process restarts"
+  expected: runbooks/memory-leak.md
+- query: "orders-svc SyntheticCheckFlapping synthetic checkout probe failing (known noisy check)"
+  expected: runbooks/flapping-alerts.md
+- query: "monitoring check keeps toggling between ok and failing every half minute"
+  expected: runbooks/flapping-alerts.md
+- query: "page fires and clears repeatedly with no customer impact"
+  expected: runbooks/flapping-alerts.md
+- query: "no space left on device when writing logs"
+  expected: runbooks/disk-full.md
+- query: "partition is at 100 percent and the database cannot write"
+  expected: runbooks/disk-full.md
+- query: "old log files filled the volume overnight"
+  expected: runbooks/disk-full.md
+- query: "clients refuse the HTTPS connection because the cert is past its valid date"
+  expected: runbooks/certificate-expiry.md
+- query: "handshake failed starting exactly at midnight for all callers"
+  expected: runbooks/certificate-expiry.md
+- query: "did the auto-renew job run and was the new certificate loaded"
+  expected: runbooks/certificate-expiry.md
+- query: "emails are being sent hours late and the queue depth keeps growing"
+  expected: runbooks/queue-backlog.md
+- query: "consumers cannot keep up with the producers"
+  expected: runbooks/queue-backlog.md
+- query: "one bad message is blocking the worker"
+  expected: runbooks/queue-backlog.md
+- query: "every endpoint is slow and the processors are pinned at the limit"
+  expected: runbooks/cpu-saturation.md
+- query: "container throttled by CPU limits after the release while traffic is unchanged"
+  expected: runbooks/cpu-saturation.md
+- query: "profile shows a hot loop burning cycles"
+  expected: runbooks/cpu-saturation.md
+- query: "temporary failure in name resolution when calling external APIs"
+  expected: runbooks/dns-failure.md
+- query: "hostname lookups fail but connecting by IP address works"
+  expected: runbooks/dns-failure.md
+- query: "cluster nameserver pods look unhealthy"
+  expected: runbooks/dns-failure.md
+- query: "database load spiked right after the cache was flushed"
+  expected: runbooks/cache-stampede.md
+- query: "popular key expired and thousands of requests recomputed it at the same moment"
+  expected: runbooks/cache-stampede.md
+- query: "hit ratio fell to zero and then recovered on its own"
+  expected: runbooks/cache-stampede.md
+- query: "the partner API answers 429 too many requests"
+  expected: runbooks/rate-limit-exceeded.md
+- query: "retry loop without backoff is hammering the provider"
+  expected: runbooks/rate-limit-exceeded.md
+- query: "we are over the quota set by the vendor"
+  expected: runbooks/rate-limit-exceeded.md
+- query: "user saves a record but the next page shows the old value"
+  expected: runbooks/replica-lag.md
+- query: "read replica is minutes behind the primary"
+  expected: runbooks/replica-lag.md
+- query: "standby cannot apply changes fast enough"
+  expected: runbooks/replica-lag.md
+- query: "deadlock detected errors on the order table updates"
+  expected: runbooks/lock-contention.md
+- query: "queries that are normally instant hang waiting on another transaction"
+  expected: runbooks/lock-contention.md
+- query: "idle in transaction session is blocking writers"
+  expected: runbooks/lock-contention.md
+- query: "401 unauthorized began right after the api key was changed"
+  expected: runbooks/credential-rotation.md
+- query: "only the long-running services fail while freshly started pods work"
+  expected: runbooks/credential-rotation.md
+- query: "new password was not distributed to every consumer"
+  expected: runbooks/credential-rotation.md
