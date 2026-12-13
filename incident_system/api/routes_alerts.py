@@ -5,10 +5,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from incident_system.agents.monitoring import parse_alertmanager
+from incident_system.api.auth_deps import require_approver
 from incident_system.api.routes_incidents import container_of
 from incident_system.models import Incident
 
@@ -51,7 +52,7 @@ async def receive_alerts(payload: dict[str, Any], request: Request,
     return AlertAck(incident_id=inc.id)
 
 
-@router.post("/chaos/{scenario}")
+@router.post("/chaos/{scenario}", dependencies=[Depends(require_approver)])
 async def chaos(scenario: str, request: Request) -> Any:
     if scenario not in SCENARIOS:
         raise HTTPException(404, f"unknown scenario {scenario!r}")

@@ -37,7 +37,8 @@ class Api:
 @pytest.fixture
 async def api(repo: IncidentRepo) -> AsyncIterator[Api]:  # noqa: F811
     rec = Recorder()
-    settings = Settings(verification_settle_seconds=0, verification_poll_seconds=0)
+    settings = Settings(verification_settle_seconds=0, verification_poll_seconds=0,
+                        auth_required=False)  # auth has its own tests (test_auth.py)
     deps = AgentDeps(llm=MockLLM(PostgresLLMSink(repo)),
                      tools=ToolRunner(rec.tools(bad_deploy()), PostgresAudit(repo), backoff_s=0),
                      repo=repo, settings=settings, now=lambda: NOW)

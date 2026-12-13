@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import BaseModel
 from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -27,6 +28,8 @@ from incident_system.db.models import (
     LLMCallRow,
     RunbookChunkRow,
     RunbookRow,
+    SessionRow,
+    UserRow,
 )
 from incident_system.llm.usage import LLMCall
 from incident_system.models import (
@@ -76,6 +79,22 @@ async def init_schema(engine: AsyncEngine) -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
+class UserRecord(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    password_hash: str
+
+
+class SessionRecord(BaseModel):
+    user_id: str | None
+    name: str
+    email: str | None
+    role: str
+    kind: str
+
+
 _WORD = re.compile(r"[a-z0-9_]{3,}")
 
 
@@ -87,6 +106,47 @@ def or_tsquery(query: str) -> str:
 class IncidentRepo:
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    # ---- users and sessions ----------------------------------------------------------------
+    async def create_user(self, *, user_id: str, email: str, name: str, password_hash: str,
+                          role: str) -> UserRecord | None:
+        """None if the email is already taken."""
+        try:
+            async with self._session.begin() as s:
+                s.add(UserRow(id=user_id, email=email, name=name, password_hash=password_hash,
+                              role=role, created_at=datetime.now(UTC)))
+        except IntegrityError:
+            return None
+        return UserRecord(id=user_id, email=email, name=name, role=role,
+                          password_hash=password_hash)
+
+    async def user_by_email(self, email: str) -> UserRecord | None:
+        async with self._session() as s:
+            r = (await s.execute(select(UserRow).where(UserRow.email == email))
+                 ).scalar_one_or_none()
+        return None if r is None else UserRecord(id=r.id, email=r.email, name=r.name, role=r.role,
+                                                 password_hash=r.password_hash)
+
+    async def create_session(self, token_hash: str, *, user_id: str | None, name: str,
+                             email: str | None, role: str, kind: str,
+                             expires_at: datetime) -> None:
+        now = datetime.now(UTC)
+        async with self._session.begin() as s:
+            await s.execute(delete(SessionRow).where(SessionRow.expires_at < now))
+            s.add(SessionRow(token_hash=token_hash, user_id=user_id, name=name, email=email,
+                             role=role, kind=kind, created_at=now, expires_at=expires_at))
+
+    async def session_by_hash(self, token_hash: str) -> SessionRecord | None:
+        async with self._session() as s:
+            r = (await s.execute(select(SessionRow).where(
+                SessionRow.token_hash == token_hash,
+                SessionRow.expires_at > datetime.now(UTC)))).scalar_one_or_none()
+        return None if r is None else SessionRecord(user_id=r.user_id, name=r.name, email=r.email,
+                                                    role=r.role, kind=r.kind)
+
+    async def delete_session(self, token_hash: str) -> None:
+        async with self._session.begin() as s:
+            await s.execute(delete(SessionRow).where(SessionRow.token_hash == token_hash))
 
     # ---- incidents -------------------------------------------------------------------------
     async def create(self, inc: Incident) -> None:

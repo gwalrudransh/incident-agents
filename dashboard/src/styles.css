@@ -150,3 +150,11 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .totals { margin-top: 0; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* top bar: brand and who is signed in */
+.topbar .brand { display: flex; align-items: center; gap: 0.6rem; margin: 0; font-size: 1.35rem; }
+.topbar .brand .wordmark { font-size: 1.35rem; }
+.session-chip { display: flex; align-items: center; gap: 0.6rem; margin-left: 1rem; color: #cfd8e0; font-size: 0.92rem; }
+.fault:disabled, .topbar .quiet:disabled { opacity: 0.45; cursor: not-allowed; }
+.guest-note { margin: 0.8rem 0 0; padding: 0.7rem 0.9rem; background: #eef2f6; border-left: 4px solid var(--sev4); color: var(--ink-soft); }
+.guest-note .link, .link { background: none; border: 0; padding: 0; font: inherit; color: var(--action); text-decoration: underline; }

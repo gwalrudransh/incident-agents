@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     llm_timeout_s: float = 60.0  # per Claude request; the SDK default is 10 minutes
     anthropic_api_key: SecretStr | None = None
 
+    auth_required: bool = True  # False: everyone is an anonymous approver (local tinkering only)
+    service_token: SecretStr | None = None  # bearer token for machines (eval harness, scripts)
+    session_days: int = 7
+
     database_url: str = "postgresql+psycopg://incident:incident@localhost:5432/incident"
     prometheus_url: str = "http://localhost:9090"
     loki_url: str = "http://localhost:3100"
