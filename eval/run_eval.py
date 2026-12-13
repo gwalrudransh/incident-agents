@@ -22,6 +22,7 @@ import yaml
 
 from eval.metrics import (
     RunResult,
+    citation_scores,
     false_alarm_rate,
     llm_usage,
     recovery_times,
@@ -118,7 +119,8 @@ class Harness:
             approval_requested_at=approval_at, resolved_at=ts(detail.get("resolved_at")))
         extra = {"incident_id": inc_id, "severity": detail.get("severity"),
                  "severity_ok": detail.get("severity") == exp["severity"],
-                 "action": action, "action_ok": action == exp["action"], "trace": trace}
+                 "action": action, "action_ok": action == exp["action"], "trace": trace,
+                 "report": detail.get("report") or ""}
         return result, extra
 
 
@@ -131,6 +133,7 @@ def fmt(x: float, pct: bool = True) -> str:
 def report(runs: list[RunResult], extras: list[dict[str, Any]], llm: str) -> str:
     top1, top3 = root_cause_accuracy(runs)
     rt = recovery_times(runs)
+    cites = citation_scores([str(e.get("report", "")) for e in extras])
     audit = [{"tool": t["name"], "ok": t["ok"]}
              for e in extras for t in e["trace"] if t["kind"] == "tool"]
     calls = [{"agent": t["agent"], "latency_ms": t["latency_ms"], **t["detail"]}
@@ -146,6 +149,9 @@ def report(runs: list[RunResult], extras: list[dict[str, Any]], llm: str) -> str
         f"| MTTA p50 (incident to approval request) | {fmt(rt['mtta_s'], False)} s |",
         f"| MTTR p50 (fault to verified fix) | {fmt(rt['mttr_s'], False)} s |",
         f"| Tool-call success rate | {fmt(tool_call_success_rate(audit)['overall'])} |",
+        f"| Citation accuracy (citations that resolve to retrieved evidence) | "
+        f"{fmt(cites['accuracy'])} of {cites['citations']:.0f} |",
+        f"| Reports that cite sources | {fmt(cites['reports_with_citations'])} |",
         "", "## Runs", "",
         "| Scenario | Status | Top hypothesis | Severity ok | Action ok | Verified |",
         "|---|---|---|---|---|---|",

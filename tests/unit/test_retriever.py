@@ -90,3 +90,36 @@ async def test_index_sync_embeds_what_is_missing() -> None:
 async def test_index_sync_survives_a_broken_model() -> None:
     n = await KnowledgeIndex(IndexRepo(), BrokenEmbedder()).sync()  # type: ignore[arg-type]
     assert n == 0
+
+
+class ReverseReranker:
+    """Scores the last candidate highest, so reordering is visible."""
+
+    async def score(self, query: str, texts: list[str]) -> list[float]:
+        return [float(i) for i in range(len(texts))]
+
+
+class BrokenReranker:
+    async def score(self, query: str, texts: list[str]) -> list[float]:
+        raise RuntimeError("reranker not available")
+
+
+async def test_reranker_reorders_the_fused_candidates() -> None:
+    repo = StubRepo(keyword=["a", "b", "c"], vector=["c", "d", "a"])
+    r = Retriever(repo, BagOfWordsEmbedder(), "hybrid", reranker=ReverseReranker())
+    out = await r.search_runbooks("q", 3)
+    assert [x.id for x in out] == ["d", "b", "c"]  # reverse of the fused order a, c, b, d
+    assert out[0].score >= out[1].score >= out[2].score
+    assert all(0 <= x.score <= 1 for x in out)
+
+
+async def test_reranker_failure_keeps_the_fused_order() -> None:
+    repo = StubRepo(keyword=["a", "b", "c"], vector=["c", "d", "a"])
+    r = Retriever(repo, BagOfWordsEmbedder(), "hybrid", reranker=BrokenReranker())
+    assert [x.id for x in await r.search_runbooks("q", 3)] == ["a", "c", "b"]
+
+
+async def test_reranker_not_used_in_keyword_mode() -> None:
+    r = Retriever(StubRepo(["a", "b"], ["z"]), BagOfWordsEmbedder(), "keyword",
+                  reranker=ReverseReranker())
+    assert [x.id for x in await r.search_runbooks("q", 3)] == ["a", "b"]

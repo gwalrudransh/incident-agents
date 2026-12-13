@@ -2,11 +2,14 @@
 up to date. If the embedding model is unavailable, search quietly falls back to keywords."""
 
 import logging
+import math
 from typing import Literal, Protocol
 
 from incident_system.models import Reference
 from incident_system.rag.embedder import Embedder
 from incident_system.rag.fusion import reciprocal_rank_fusion
+from incident_system.rag.guard import screen_references
+from incident_system.rag.rerank import Reranker
 
 log = logging.getLogger(__name__)
 
@@ -41,8 +44,22 @@ def _fuse(keyword: list[Reference], vector: list[Reference], limit: int) -> list
 
 class Retriever:
     def __init__(self, repo: SearchRepo, embedder: Embedder | None,
-                 mode: RetrievalMode = "hybrid") -> None:
+                 mode: RetrievalMode = "hybrid", reranker: Reranker | None = None) -> None:
         self._repo, self._embedder, self._mode = repo, embedder, mode
+        self._reranker = reranker
+
+    async def _rerank(self, query: str, fused: list[Reference], limit: int) -> list[Reference]:
+        """Re-sort the fused candidates with the cross-encoder; keep fused order if it fails."""
+        if self._reranker is None or len(fused) < 2:
+            return fused[:limit]
+        try:
+            raw = await self._reranker.score(query, [f"{r.title}\n{r.snippet}" for r in fused])
+        except Exception:
+            log.warning("reranking failed; keeping the fused order", exc_info=True)
+            return fused[:limit]
+        scored = sorted(zip(fused, raw, strict=True), key=lambda p: p[1], reverse=True)
+        return [r.model_copy(update={"score": 1.0 / (1.0 + math.exp(-s))})
+                for r, s in scored[:limit]]
 
     async def _vector(self, query: str) -> list[float] | None:
         if self._embedder is None or self._mode == "keyword":
@@ -54,23 +71,32 @@ class Retriever:
             return None
 
     async def search_runbooks(self, query: str, limit: int = 3) -> list[Reference]:
+        return screen_references(await self._runbooks(query, limit))
+
+    async def _runbooks(self, query: str, limit: int) -> list[Reference]:
         vec = await self._vector(query)
         if vec is None:
             return await self._repo.search_runbooks(query, limit)
         found = await self._repo.search_runbooks_by_vector(vec, POOL)
         if self._mode == "vector":
             return found[:limit]
-        return _fuse(await self._repo.search_runbooks(query, POOL), found, limit)
+        fused = _fuse(await self._repo.search_runbooks(query, POOL), found, POOL)
+        return await self._rerank(query, fused, limit)
 
     async def search_past_incidents(self, query: str, service: str | None = None,
                                     limit: int = 3) -> list[Reference]:
+        return screen_references(await self._incidents(query, service, limit))
+
+    async def _incidents(self, query: str, service: str | None,
+                         limit: int) -> list[Reference]:
         vec = await self._vector(query)
         if vec is None:
             return await self._repo.search_past_incidents(query, service, limit)
         found = await self._repo.search_past_incidents_by_vector(vec, service, POOL)
         if self._mode == "vector":
             return found[:limit]
-        return _fuse(await self._repo.search_past_incidents(query, service, POOL), found, limit)
+        fused = _fuse(await self._repo.search_past_incidents(query, service, POOL), found, POOL)
+        return await self._rerank(query, fused, limit)
 
 
 class KnowledgeIndex:

@@ -1,0 +1,15 @@
+Restart procedure for the orders worker
+
+The orders worker keeps an in-memory cache of open carts. A restart drops the cache, so latency
+is higher for about two minutes afterwards. Prefer restarting during a low-traffic window.
+
+Before restarting, check that no batch export is running. Restarting during an export leaves the
+export half written and the next run has to start from the beginning, which takes about forty
+minutes on a normal day.
+
+Restart one instance at a time and wait for its health check to pass before touching the next.
+If two instances restart together the cart service returns errors for customers, and the error
+rate alert fires. Roll back only if the health check still fails after five minutes.
+
+After the restart, confirm the error rate is back under one percent and that queue depth is
+falling. Write down the time of the restart in the incident timeline so the next engineer knows.

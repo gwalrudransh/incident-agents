@@ -25,6 +25,7 @@ from incident_system.graph.build import build_graph
 from incident_system.graph.deps import AgentDeps
 from incident_system.llm.factory import get_llm
 from incident_system.rag.embedder import FastEmbedder
+from incident_system.rag.rerank import FastReranker
 from incident_system.rag.retriever import KnowledgeIndex, Retriever
 from incident_system.tools.knowledge import build_knowledge_tools
 from incident_system.tools.remediation import build_write_tools
@@ -57,7 +58,8 @@ async def build_container(settings: Settings, stack: AsyncExitStack) -> Containe
     embedder = (FastEmbedder(settings.embedding_model)
                 if settings.retrieval_mode != "keyword" else None)
     index = KnowledgeIndex(repo, embedder) if embedder else None
-    retriever = Retriever(repo, embedder, settings.retrieval_mode)
+    reranker = FastReranker(settings.rerank_model) if embedder and settings.rerank_model else None
+    retriever = Retriever(repo, embedder, settings.retrieval_mode, reranker)
     tools = ToolRunner(
         build_read_tools(settings, http) + build_write_tools(settings, http)
         + build_knowledge_tools(retriever), PostgresAudit(repo))

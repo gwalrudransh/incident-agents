@@ -9,6 +9,7 @@ from incident_system.graph.state import IncidentState, incident_of, state_to_jso
 from incident_system.llm.base import LLMError
 from incident_system.llm.schemas import ReportText
 from incident_system.models import TERMINAL_STATUSES, AgentError, IncidentStatus
+from incident_system.rag.citations import check_citations, flag_unverified
 
 AGENT = "reporting"
 
@@ -29,18 +30,26 @@ async def reporting_node(state: IncidentState, deps: AgentDeps) -> dict[str, Any
     root = (f"{top.failure_mode.replace('_', ' ')} in {top.component}: "
             f"{top.mechanism.rstrip('.')}") if top else None
 
+    references = state.get("references", [])
+    allowed = set(evidence) | {r.ref for r in references}
     text = ReportText(summary=f"{inc.service} incident, status {inc.status}.",
                       follow_ups=["Review this incident and update the runbook."])
     try:
         text = await deps.llm.complete_json("write_report", {
             "service": inc.service, "status": inc.status, "severity": inc.severity,
             "root_cause": root, "action": pa.model_dump(mode="json") if pa else None,
-            "verification_passed": ver.passed if ver else None}, ReportText,
+            "verification_passed": ver.passed if ver else None,
+            "citable": sorted(allowed)}, ReportText,
             incident_id=inc.id, agent=AGENT)
     except LLMError as exc:
         errors.append(error(now, AGENT, "llm", str(exc), retryable=exc.retryable))
 
-    lines = [f"# Incident {inc.id}: {inc.service}", "", "## Summary", text.summary, "",
+    llm_text = "\n".join([text.summary, *text.follow_ups])
+    unverified = check_citations(llm_text, allowed).invalid
+    summary = flag_unverified(text.summary, unverified)
+    follow_ups = [flag_unverified(f, unverified) for f in text.follow_ups]
+
+    lines = [f"# Incident {inc.id}: {inc.service}", "", "## Summary", summary, "",
              "## Severity and impact",
              f"- Severity: {inc.severity} (impact {inc.impact}, urgency {inc.urgency})",
              f"- Why: {inc.priority_reason}", f"- Final status: {inc.status}",
@@ -50,7 +59,7 @@ async def reporting_node(state: IncidentState, deps: AgentDeps) -> dict[str, Any
     if top:
         lines.append(f"**{top.failure_mode}** in `{top.component}` "
                      f"(confidence {top.score:.0%}). {top.mechanism}")
-        lines += [f"- {i}: {evidence[i].summary}" for i in top.evidence_ids if i in evidence]
+        lines += [f"- [{i}] {evidence[i].summary}" for i in top.evidence_ids if i in evidence]
     else:
         lines.append("Not determined.")
     rejected = [h for h in hyps if h.rejected]
@@ -78,7 +87,18 @@ async def reporting_node(state: IncidentState, deps: AgentDeps) -> dict[str, Any
     if errs:
         lines += ["", "## Errors during the run"]
         lines += [f"- [{e.agent}] {e.error_type}: {e.message[:200]}" for e in errs]
-    lines += ["", "## Follow-ups"] + [f"- {f}" for f in text.follow_ups]
+    lines += ["", "## Follow-ups"] + [f"- {f}" for f in follow_ups]
+    if references:
+        lines += ["", "## Sources"]
+        lines += [f"- [{r.ref}] {r.title}" for r in references]
+    cited = check_citations(llm_text + "\n" + "\n".join(lines), allowed)
+    lines += ["", "## Citation check"]
+    if not cited.found:
+        lines.append("The report cites no sources.")
+    else:
+        lines.append(f"{len(cited.valid)} of {len(cited.found)} citations point at evidence or "
+                     "sources retrieved for this incident.")
+        lines += [f"- Unverified: {c}" for c in cited.invalid]
     report = "\n".join(lines) + "\n"
 
     final_state: dict[str, Any] = {**state, "incident": inc, "report": report}
