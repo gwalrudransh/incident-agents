@@ -1,11 +1,22 @@
 """SQLAlchemy tables: incidents and their alerts, approvals, audit log, LLM calls, runbooks,
-users and sessions."""
+users and sessions, alert rules, on-call schedules and notifications."""
 
 from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector  # pyright: ignore[reportMissingTypeStubs]
-from sqlalchemy import JSON, Computed, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Computed,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -149,3 +160,44 @@ class SessionRow(Base):
     kind: Mapped[str] = mapped_column(String)  # "user" | "guest"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class RuleRow(Base):
+    __tablename__ = "alert_rules"
+    position: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String, unique=True)
+    name: Mapped[str] = mapped_column(String)
+    match: Mapped[dict[str, str]] = mapped_column(JsonType)
+    action: Mapped[str] = mapped_column(String)  # "suppress" | "route"
+    target: Mapped[str | None] = mapped_column(String)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ScheduleRow(Base):
+    __tablename__ = "oncall_schedules"
+    team: Mapped[str] = mapped_column(String, primary_key=True)
+    members: Mapped[list[str]] = mapped_column(JsonType)
+    shift_hours: Mapped[int] = mapped_column(Integer)
+    start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    escalate_after_minutes: Mapped[int] = mapped_column(Integer)
+
+
+class NotificationRow(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), index=True)
+    team: Mapped[str] = mapped_column(String)
+    target: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # "opened" | "escalated" | "approval"
+    level: Mapped[int] = mapped_column(Integer)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delivered: Mapped[bool] = mapped_column(Boolean)
+
+
+class AckRow(Base):
+    __tablename__ = "incident_acks"
+    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id"), primary_key=True)
+    by: Mapped[str] = mapped_column(String)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

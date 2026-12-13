@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     service_token: SecretStr | None = None  # bearer token for machines (eval harness, scripts)
     session_days: int = 7
 
+    slack_webhook_url: SecretStr | None = None  # Slack incoming webhook; unset means log only
+    dashboard_url: str = "http://localhost:5173"  # base of the links put in notifications
+    escalation_poll_seconds: int = 30  # how often unacknowledged incidents are re-checked
+
     database_url: str = "postgresql+psycopg://incident:incident@localhost:5432/incident"
     prometheus_url: str = "http://localhost:9090"
     loki_url: str = "http://localhost:3100"

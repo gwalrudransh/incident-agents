@@ -26,7 +26,9 @@ export function App() {
 
 function Console({ session }: { session: Session }) {
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
+  // a Slack link opens straight to its incident: http://host/#inc-1a2b3c4d
+  const [selected, setSelected] = useState<string | null>(() =>
+    location.hash.startsWith("#inc-") ? location.hash.slice(1) : null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

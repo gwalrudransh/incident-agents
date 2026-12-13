@@ -1,6 +1,7 @@
 """FastAPI app: wiring for production (lifespan) or a ready-made Container (tests)."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -25,6 +26,12 @@ from incident_system.db.repo import (
 from incident_system.graph.build import build_graph
 from incident_system.graph.deps import AgentDeps
 from incident_system.llm.factory import get_llm
+from incident_system.notify.service import (
+    LogNotifier,
+    NotificationService,
+    Notifier,
+    SlackNotifier,
+)
 from incident_system.rag.embedder import FastEmbedder
 from incident_system.rag.rerank import FastReranker
 from incident_system.rag.retriever import KnowledgeIndex, Retriever
@@ -33,6 +40,7 @@ from incident_system.tools.remediation import build_write_tools
 from incident_system.tools.runner import ToolRunner
 from incident_system.tools.telemetry import build_read_tools
 
+log = logging.getLogger(__name__)
 RUNBOOKS = Path(__file__).parents[2] / "runbooks"
 
 
@@ -44,6 +52,7 @@ class Container:
     http: httpx.AsyncClient
     settings: Settings
     index: KnowledgeIndex | None = None
+    notify: NotificationService | None = None
 
 
 async def build_container(settings: Settings, stack: AsyncExitStack) -> Container:
@@ -67,12 +76,26 @@ async def build_container(settings: Settings, stack: AsyncExitStack) -> Containe
     deps = AgentDeps(llm=get_llm(settings, PostgresLLMSink(repo)), tools=tools, repo=repo,
                      settings=settings, now=lambda: datetime.now(UTC))
     bus = EventBus()
-    runner = IncidentRunner(build_graph(deps, saver), repo, bus, index=index)
-    return Container(repo=repo, runner=runner, bus=bus, http=http, settings=settings, index=index)
+    notifier: Notifier = (SlackNotifier(settings.slack_webhook_url.get_secret_value(), http)
+                          if settings.slack_webhook_url else LogNotifier())
+    notify = NotificationService(repo, notifier, settings, lambda: datetime.now(UTC))
+    runner = IncidentRunner(build_graph(deps, saver), repo, bus, index=index, notify=notify)
+    return Container(repo=repo, runner=runner, bus=bus, http=http, settings=settings, index=index,
+                     notify=notify)
+
+
+async def escalation_loop(notify: NotificationService, every_s: int) -> None:
+    """Re-check unacknowledged incidents; derived from the database, so a restart loses nothing."""
+    while True:
+        await asyncio.sleep(every_s)
+        try:
+            await notify.escalate_due()
+        except Exception:
+            log.exception("escalation check failed")
 
 
 def create_app(container: Container | None = None) -> FastAPI:
-    from incident_system.api import routes_alerts, routes_auth, routes_incidents
+    from incident_system.api import routes_alerts, routes_auth, routes_incidents, routes_ops
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -84,6 +107,9 @@ def create_app(container: Container | None = None) -> FastAPI:
                 if c.index is not None:  # first start downloads the model: don't hold up startup
                     stack.callback(asyncio.ensure_future(c.index.sync()).cancel)
                 await c.runner.resume_unfinished()
+                if c.notify is not None:
+                    stack.callback(asyncio.ensure_future(escalation_loop(
+                        c.notify, c.settings.escalation_poll_seconds)).cancel)
             yield
             await c.runner.wait_idle()
 
@@ -96,6 +122,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_incidents.router)
+    app.include_router(routes_ops.router)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]

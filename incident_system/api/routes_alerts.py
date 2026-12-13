@@ -12,6 +12,7 @@ from incident_system.agents.monitoring import parse_alertmanager
 from incident_system.api.auth_deps import require_approver
 from incident_system.api.routes_incidents import container_of
 from incident_system.models import Incident
+from incident_system.rules.engine import apply_rules
 
 router = APIRouter()
 _intake_lock = asyncio.Lock()  # dedupe + create must not interleave for the same alert
@@ -36,6 +37,10 @@ async def receive_alerts(payload: dict[str, Any], request: Request,
             await c.repo.record_alert_event(a, at=now)
     if not firing:
         return AlertAck(incident_id=None, attached=False)
+    outcome = apply_rules(await c.repo.list_rules(), firing)
+    if outcome.suppressed:
+        return AlertAck(incident_id=None, attached=False)
+    firing = outcome.alerts
     async with _intake_lock:
         fps = [a.fingerprint for a in firing]
         existing = (await c.repo.find_open_by_fingerprints(fps)
@@ -45,8 +50,10 @@ async def receive_alerts(payload: dict[str, Any], request: Request,
             await c.repo.attach_alerts(existing.id, firing)
             return AlertAck(incident_id=existing.id, attached=True)
         inc = Incident(id=f"inc-{uuid.uuid4().hex[:8]}", service=firing[0].service,
-                       alerts=firing, opened_at=now)
+                       alerts=firing, opened_at=now, route=outcome.route)
         await c.repo.create(inc)
+    if c.notify is not None:
+        await c.notify.incident_opened(inc)
     c.runner.start(inc)
     response.status_code = 202
     return AlertAck(incident_id=inc.id)
