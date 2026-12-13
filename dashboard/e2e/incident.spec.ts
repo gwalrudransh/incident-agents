@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { SERVICE, signUp } from "./helpers";
 
 // SHOTS=dir saves a screenshot per step (used to build docs/demo.gif)
 let n = 0;
@@ -9,18 +10,19 @@ const shot = async (page: Page) => {
 test("bad deploy end to end", async ({ page, request }) => {
   await request.post("http://localhost:8090/faults/reset");
   // an open incident absorbs repeat alerts, so reject anything still waiting for approval
-  for (const inc of await (await request.get("http://localhost:8000/incidents")).json()) {
+  for (const inc of await (await request.get("http://localhost:8000/incidents", { headers: SERVICE })).json()) {
     if (inc.status !== "awaiting_approval") continue;
-    const d = await (await request.get(`http://localhost:8000/incidents/${inc.id}`)).json();
+    const d = await (await request.get(`http://localhost:8000/incidents/${inc.id}`, { headers: SERVICE })).json();
     if (d.pending_approval) {
       await request.post(`http://localhost:8000/incidents/${inc.id}/approval`, {
+        headers: SERVICE,
         data: { decision: "reject", reason: "e2e cleanup", args_hash: d.pending_approval.args_hash },
       });
     }
   }
-  const before = await (await request.get("http://localhost:8000/incidents")).json();
+  const before = await (await request.get("http://localhost:8000/incidents", { headers: SERVICE })).json();
 
-  await page.goto("/");
+  await signUp(page);
   await page.getByRole("button", { name: "Bad deploy", exact: true }).click();
   await expect(page.getByText("Bad deploy injected")).toBeVisible();
   await shot(page);

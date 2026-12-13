@@ -13,7 +13,7 @@ Built with LangGraph, FastAPI, Postgres, Prometheus, Loki and React. Runs fully 
 ```bash
 cp .env.example .env          # LLM_MODE=mock by default; set ANTHROPIC_API_KEY for claude
 make up                       # docker compose: demo shop, monitoring stack, agents, dashboard
-open http://localhost:5173    # click "Bad deploy" and watch the agents work
+open http://localhost:5173    # create an account (or continue as guest), click "Bad deploy", watch the agents work
 ```
 
 Grafana is on :3000, Prometheus on :9090, the API docs on http://localhost:8000/docs.
@@ -57,6 +57,15 @@ flowchart LR
 
 The **Supervisor** is plain code, not an LLM: 14 numbered routing rules (`incident_system/graph/supervisor.py`) so every step in the timeline says *why* it happened. Investigation and Research run **in parallel**; verification is **sequential** after the fix.
 
+### Accounts
+
+Pagerhawk has sign-up, sign-in and a read-only guest mode (`incident_system/auth/`, `/auth/*` routes).
+
+- **Sessions.** Passwords are hashed with scrypt. A sign-in returns a random bearer token; only its SHA-256 hash is stored, so a database leak does not leak sessions. Users stay signed in for `SESSION_DAYS` (7), guests for 12 hours. Five wrong passwords for one email locks it for 15 minutes.
+- **Roles.** Anyone who signs up can approve or reject a fix (the approval is recorded under their name; the server ignores the name in the request). Guests can read everything but cannot approve, reject or inject faults, and the dashboard says so instead of hiding the buttons.
+- **Machines.** `SERVICE_TOKEN` is a bearer token for scripts such as the evaluation harness. The Alertmanager webhook `/alerts` stays open so the monitoring stack can reach it.
+- Set `AUTH_REQUIRED=false` to switch it off for local experiments.
+
 ### Safety rails
 
 - **Human approval before any change.** The graph pauses with `interrupt()`; the approval is bound to a hash of the exact action and arguments, so a stale or edited approval is refused. Approving twice returns 409 and the fix runs once.
@@ -67,7 +76,7 @@ The **Supervisor** is plain code, not an LLM: 14 numbered routing rules (`incide
 
 ### Known limits (it's a demo, not a product)
 
-- **No authentication.** The API, the approval endpoint and chaos-svc's control API trust whoever can reach them, and the approver name is whatever the client sends. Compose binds every port to 127.0.0.1 for that reason. A real deployment needs SSO on the dashboard and API, and the control API reachable only from incident-api.
+- **Simple accounts, not SSO.** Sign-up is open and every account can approve fixes, which suits a demo and not a company. The session token lives in the browser's localStorage, so an XSS bug would expose it; `/alerts` is unauthenticated and chaos-svc's control API trusts whoever can reach it. Compose binds every port to 127.0.0.1 and ships a throwaway `SERVICE_TOKEN` (`local-dev-service-token`) that must be replaced before this is deployed anywhere. A real deployment needs invited users or SSO, an approver role that is granted rather than default, and the control API reachable only from incident-api.
 - **Exactly-once writes stop at the checkpoint.** A fix runs once per approval and is never retried automatically, but if the process dies after the write and before the checkpoint, restarting would send it again. Rollback and config changes are idempotent; restart is not. The fix would be an idempotency key on the control API.
 - **LLM text is advisory.** The model writes the mechanism and the fix description; which action runs, and with which arguments, is chosen by code from an allow-list, and logs and runbooks are passed to the model as data, never as instructions.
 - **One process.** Alert de-duplication and the run lock are per process; scale-out needs a database lock.

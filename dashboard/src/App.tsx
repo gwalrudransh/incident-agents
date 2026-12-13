@@ -1,10 +1,30 @@
 import { useEffect, useState } from "react";
 import { listIncidents, type IncidentSummary } from "./api";
 import { ChaosPanel } from "./components/ChaosPanel";
+import { logout } from "./authApi";
+import { Login } from "./login/Login";
+import { Stoop, Wordmark } from "./login/Logo";
+import { clearSession, getSession, SessionContext, type Session } from "./session";
 import { IncidentList } from "./pages/IncidentList";
 import { IncidentDetail } from "./pages/IncidentDetail";
 
 export function App() {
+  const [session, setSession] = useState<Session | null>(getSession);
+  useEffect(() => {
+    const sync = () => setSession(getSession());
+    window.addEventListener("pagerhawk:session", sync);
+    window.addEventListener("storage", sync); // signed out in another tab
+    return () => { window.removeEventListener("pagerhawk:session", sync); window.removeEventListener("storage", sync); };
+  }, []);
+  if (!session) return <Login />;
+  return (
+    <SessionContext.Provider value={session}>
+      <Console session={session} />
+    </SessionContext.Provider>
+  );
+}
+
+function Console({ session }: { session: Session }) {
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,8 +47,14 @@ export function App() {
   return (
     <div className="shell">
       <header className="topbar">
-        <h1>Incident console</h1>
+        <h1 className="brand"><Stoop size={26} /><Wordmark /></h1>
         <ChaosPanel />
+        <div className="session-chip" data-testid="who">
+          <span>{session.user.role === "viewer" ? "Guest, read only" : session.user.name}</span>
+          <button className="quiet" onClick={() => { void logout().then(clearSession); }}>
+            {session.user.role === "viewer" ? "Sign in" : "Sign out"}
+          </button>
+        </div>
       </header>
       {error && <p className="banner" role="alert">{error}</p>}
       <main className="workspace">

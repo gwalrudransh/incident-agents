@@ -38,6 +38,13 @@ Expected stack (confirm in the design phase): Python, LangGraph for the agent gr
 | Finishing a branch | `superpowers:finishing-a-development-branch` |
 | Keeping this file current | **CLAUDE.md Management** (`/revise-claude-md`) at the end of each phase |
 
+## Accounts
+
+- Auth lives in `incident_system/auth/` (service, scrypt hashing) and `incident_system/api/auth_deps.py`; routes in `routes_auth.py`. Tokens are opaque; only the SHA-256 is stored.
+- Roles: `approver` (signed-up users, `SERVICE_TOKEN`, anonymous when `AUTH_REQUIRED=false`) and `viewer` (guests). Write routes use `require_approver`; the approver recorded is the principal's name, never the request body, except for service/anonymous callers.
+- Scripts and tests that call the live API (eval, `make test-demo`) send `Authorization: Bearer $SERVICE_TOKEN` (default `local-dev-service-token`). API test fixtures run with `AUTH_REQUIRED=false`; `tests/api/test_auth.py` covers the secured path.
+- Dashboard: login in `dashboard/src/login/`, session in `src/session.ts`. Browser tests sign up through the real form (`e2e/helpers.ts`).
+
 ## Evaluation targets (from the spec)
 
 Root-cause accuracy, resolution success rate, false alarm rate, recovery time (MTTD/MTTA/MTTR) and tool-call success rate. Every agent change should be checked against the scenario eval set described in `agent-evaluation`.

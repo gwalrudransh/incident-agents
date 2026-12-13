@@ -4,6 +4,7 @@ Needs the full stack: `make up` then `make test-demo`.
 """
 
 import asyncio
+import os
 import time
 
 import httpx
@@ -18,6 +19,7 @@ EXPECTED = {
     "flapping": "SyntheticCheckFlapping",
 }
 pytestmark = pytest.mark.demo
+SERVICE = {"Authorization": f"Bearer {os.environ.get('SERVICE_TOKEN', 'local-dev-service-token')}"}
 
 
 async def _firing(c: httpx.AsyncClient, alertname: str) -> bool:
@@ -58,7 +60,7 @@ async def _until(check: object, timeout_s: float) -> bool:
 
 @pytest.mark.parametrize(("scenario", "alertname"), list(EXPECTED.items()))
 async def test_fault_alert_reaches_api_and_reset_clears(scenario: str, alertname: str) -> None:
-    async with httpx.AsyncClient(timeout=10) as c:
+    async with httpx.AsyncClient(timeout=10, headers=SERVICE) as c:
         await c.post(f"{CHAOS}/faults/reset")
         await _close_pending(c)
         assert await _until(lambda: _not(c, alertname), 150), "stale alert never cleared"

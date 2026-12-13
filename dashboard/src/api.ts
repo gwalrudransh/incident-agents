@@ -1,5 +1,6 @@
 // Typed client for incident-api (see incident_system/api).
-export const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+import { API, authHeader, clearSession, getSession } from "./session";
+export { API };
 
 export type Status =
   | "open" | "investigating" | "diagnosing" | "awaiting_approval" | "remediating"
@@ -53,7 +54,10 @@ export type StreamEvent =
   | { type: "end"; status: Status };
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(`${API}${path}`, init);
+  const r = await fetch(`${API}${path}`, {
+    ...init, headers: { ...(init?.headers as Record<string, string> | undefined), ...authHeader() },
+  });
+  if (r.status === 401) clearSession(); // the session expired or was ended: back to the sign-in page
   if (!r.ok) throw new Error(`${init?.method ?? "GET"} ${path} failed: ${r.status} ${await r.text()}`);
   return (await r.json()) as T;
 }
@@ -73,7 +77,9 @@ export const injectFault = (scenario: string) =>
   json<unknown>(`/chaos/${scenario}`, { method: "POST" });
 
 export function subscribe(id: string, onEvent: (e: StreamEvent) => void): () => void {
-  const es = new EventSource(`${API}/incidents/${id}/events`);
+  // EventSource cannot send an Authorization header, so the token goes in the query
+  const token = getSession()?.token ?? "";
+  const es = new EventSource(`${API}/incidents/${id}/events?token=${encodeURIComponent(token)}`);
   es.onmessage = (m) => onEvent(JSON.parse(m.data) as StreamEvent);
   return () => es.close();
 }

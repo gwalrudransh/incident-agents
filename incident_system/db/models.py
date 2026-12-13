@@ -1,4 +1,5 @@
-"""SQLAlchemy tables: incidents and their alerts, approvals, audit log, LLM calls, runbooks."""
+"""SQLAlchemy tables: incidents and their alerts, approvals, audit log, LLM calls, runbooks,
+users and sessions."""
 
 from datetime import datetime
 from typing import Any
@@ -125,3 +126,26 @@ class RunbookChunkRow(Base):
         Index("ix_runbook_chunks_embedding", "embedding", postgresql_using="hnsw",
               postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    email: Mapped[str] = mapped_column(String, unique=True)  # stored lower-case
+    name: Mapped[str] = mapped_column(String)
+    password_hash: Mapped[str] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)  # "approver" | "viewer"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SessionRow(Base):
+    """A login. Only the SHA-256 of the token is stored, so a database leak is not a login."""
+    __tablename__ = "sessions"
+    token_hash: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String)
+    email: Mapped[str | None] = mapped_column(String)
+    role: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)  # "user" | "guest"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

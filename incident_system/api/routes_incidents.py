@@ -3,13 +3,19 @@
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from incident_system.api.auth_deps import (
+    require_approver,
+    require_principal,
+    require_principal_or_query,
+)
 from incident_system.api.events import sse
+from incident_system.auth.service import Principal
 from incident_system.db.repo import IncidentDetail, IncidentSummary
 from incident_system.models import TERMINAL_STATUSES, ApprovalRecord, IncidentStatus
 
@@ -17,7 +23,6 @@ if TYPE_CHECKING:
     from incident_system.api.app import Container
 
 router = APIRouter()
-OPERATOR = "operator"
 KEEPALIVE_S = 15.0
 
 
@@ -33,7 +38,7 @@ class ApprovalIn(BaseModel):
     decision: Literal["approve", "reject"]
     reason: str = ""
     args_hash: str
-    approver: str = Field(default=OPERATOR, min_length=1, max_length=64)
+    approver: str | None = Field(default=None, min_length=1, max_length=64)  # machines only
 
 
 class TraceItem(BaseModel):
@@ -53,12 +58,14 @@ async def _detail(request: Request, incident_id: str) -> IncidentDetail:
     return d
 
 
-@router.get("/incidents", response_model=list[IncidentSummary])
+@router.get("/incidents", response_model=list[IncidentSummary],
+            dependencies=[Depends(require_principal)])
 async def list_incidents(request: Request) -> list[IncidentSummary]:
     return await container_of(request.app).repo.list_incidents()
 
 
-@router.get("/incidents/{incident_id}", response_model=IncidentView)
+@router.get("/incidents/{incident_id}", response_model=IncidentView,
+            dependencies=[Depends(require_principal)])
 async def get_incident(incident_id: str, request: Request) -> IncidentView:
     d = await _detail(request, incident_id)
     runner = container_of(request.app).runner
@@ -70,7 +77,8 @@ async def get_incident(incident_id: str, request: Request) -> IncidentView:
     return IncidentView(**d.model_dump(), pending_approval=pending)
 
 
-@router.get("/incidents/{incident_id}/trace", response_model=list[TraceItem])
+@router.get("/incidents/{incident_id}/trace", response_model=list[TraceItem],
+            dependencies=[Depends(require_principal)])
 async def get_trace(incident_id: str, request: Request) -> list[TraceItem]:
     await _detail(request, incident_id)
     repo = container_of(request.app).repo
@@ -86,7 +94,8 @@ async def get_trace(incident_id: str, request: Request) -> list[TraceItem]:
     return sorted(items, key=lambda t: t.at)
 
 
-@router.get("/incidents/{incident_id}/events")
+@router.get("/incidents/{incident_id}/events",
+            dependencies=[Depends(require_principal_or_query)])
 async def stream_events(incident_id: str, request: Request) -> StreamingResponse:
     d = await _detail(request, incident_id)
     c = container_of(request.app)
@@ -131,7 +140,10 @@ async def stream_events(incident_id: str, request: Request) -> StreamingResponse
 
 
 @router.post("/incidents/{incident_id}/approval", status_code=202)
-async def decide(incident_id: str, body: ApprovalIn, request: Request) -> dict[str, str]:
+async def decide(incident_id: str, body: ApprovalIn, request: Request,
+                 who: Annotated[Principal, Depends(require_approver)]) -> dict[str, str]:
+    # a person is recorded under their own name; only machines may label themselves
+    approver = body.approver if who.kind in ("service", "anonymous") and body.approver else who.name
     d = await _detail(request, incident_id)
     c = container_of(request.app)
     if d.status != IncidentStatus.awaiting_approval:
@@ -140,12 +152,12 @@ async def decide(incident_id: str, body: ApprovalIn, request: Request) -> dict[s
     if pending is None or pending["args_hash"] != body.args_hash:
         raise HTTPException(409, "approval does not match the pending action")
     rec = ApprovalRecord(action_id=pending["proposed_action"]["id"], decision=body.decision,
-                         approver=body.approver, reason=body.reason, args_hash=body.args_hash,
+                         approver=approver, reason=body.reason, args_hash=body.args_hash,
                          decided_at=datetime.now(UTC))
     if not await c.repo.record_approval(incident_id, rec):
         raise HTTPException(409, "this action was already decided")
     await c.repo.update_status(incident_id, IncidentStatus.remediating if body.decision ==
                                "approve" else IncidentStatus.escalated)
-    c.runner.resume(incident_id, {"decision": body.decision, "approver": body.approver,
+    c.runner.resume(incident_id, {"decision": body.decision, "approver": approver,
                                   "reason": body.reason, "args_hash": body.args_hash})
     return {"incident_id": incident_id, "decision": body.decision}

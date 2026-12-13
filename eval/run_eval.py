@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import time
 from dataclasses import asdict
 from datetime import datetime
@@ -43,6 +44,8 @@ class Harness:
     def __init__(self, api: str, chaos: str, prom: str) -> None:
         self.api, self.chaos, self.prom = api, chaos, prom
         self.c = httpx.AsyncClient(timeout=15)
+        token = os.environ.get("SERVICE_TOKEN", "local-dev-service-token")
+        self.auth = {"Authorization": f"Bearer {token}"}  # sent to incident-api only
 
     async def firing(self, alert: str) -> bool:
         r = await self.c.get(f"{self.prom}/api/v1/query", params={
@@ -52,14 +55,15 @@ class Harness:
     async def settle(self, alert: str, timeout_s: float = 180) -> None:
         """Clear faults, reject anything left waiting, and wait for the alert to clear."""
         await self.c.post(f"{self.chaos}/faults/reset")
-        for inc in (await self.c.get(f"{self.api}/incidents")).json():
+        for inc in (await self.c.get(f"{self.api}/incidents", headers=self.auth)).json():
             if inc["status"] == "awaiting_approval":
-                d = (await self.c.get(f"{self.api}/incidents/{inc['id']}")).json()
+                d = (await self.c.get(f"{self.api}/incidents/{inc['id']}",
+                                      headers=self.auth)).json()
                 if d["pending_approval"]:
                     await self.c.post(f"{self.api}/incidents/{inc['id']}/approval", json={
                         "decision": "reject", "reason": "eval cleanup",
                         "args_hash": d["pending_approval"]["args_hash"],
-                        "approver": "eval-harness"})
+                        "approver": "eval-harness"}, headers=self.auth)
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if not await self.firing(alert):
@@ -69,10 +73,11 @@ class Harness:
     async def find_incident(self, alert: str, since: float, timeout_s: float) -> str | None:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            for inc in (await self.c.get(f"{self.api}/incidents")).json():
+            for inc in (await self.c.get(f"{self.api}/incidents", headers=self.auth)).json():
                 if (ts(inc["opened_at"]) or 0) < since:
                     continue
-                d = (await self.c.get(f"{self.api}/incidents/{inc['id']}")).json()
+                d = (await self.c.get(f"{self.api}/incidents/{inc['id']}",
+                                      headers=self.auth)).json()
                 if any(a["name"] == alert for a in d["incident"]["alerts"]):
                     return str(inc["id"])
             await asyncio.sleep(3)
@@ -91,7 +96,8 @@ class Harness:
         if inc_id:
             deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:
-                detail = (await self.c.get(f"{self.api}/incidents/{inc_id}")).json()
+                detail = (await self.c.get(f"{self.api}/incidents/{inc_id}",
+                                           headers=self.auth)).json()
                 if detail["status"] in TERMINAL:
                     break
                 pending = detail.get("pending_approval")
@@ -99,7 +105,8 @@ class Harness:
                     approval_at = time.time()
                     await self.c.post(f"{self.api}/incidents/{inc_id}/approval", json={
                         "decision": "approve", "reason": "eval auto-approve",
-                        "args_hash": pending["args_hash"], "approver": "eval-harness"})
+                        "args_hash": pending["args_hash"], "approver": "eval-harness"},
+                        headers=self.auth)
                 await asyncio.sleep(3)
         await self.c.post(f"{self.chaos}/faults/reset")
         state: dict[str, Any] = detail.get("state") or {}
@@ -107,7 +114,8 @@ class Harness:
         executed = state.get("executed_action") or {}
         verification = state.get("verification") or {}
         action = (state.get("proposed_action") or {}).get("action")
-        trace = (await self.c.get(f"{self.api}/incidents/{inc_id}/trace")).json() if inc_id else []
+        trace = (await self.c.get(f"{self.api}/incidents/{inc_id}/trace",
+                                  headers=self.auth)).json() if inc_id else []
         result = RunResult(
             scenario=sc["name"], expected_failure_mode=exp["failure_mode"],
             expected_false_alarm=bool(exp["is_false_alarm"]), raised=inc_id is not None,

@@ -14,6 +14,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from incident_system.api.events import EventBus
 from incident_system.api.runner import IncidentRunner
+from incident_system.auth.service import AuthService
 from incident_system.config import Settings, get_settings
 from incident_system.db.repo import (
     IncidentRepo,
@@ -71,13 +72,14 @@ async def build_container(settings: Settings, stack: AsyncExitStack) -> Containe
 
 
 def create_app(container: Container | None = None) -> FastAPI:
-    from incident_system.api import routes_alerts, routes_incidents
+    from incident_system.api import routes_alerts, routes_auth, routes_incidents
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         async with AsyncExitStack() as stack:
             c = container or await build_container(get_settings(), stack)
             app.state.container = c
+            app.state.auth = AuthService(c.repo, c.settings)
             if container is None:
                 if c.index is not None:  # first start downloads the model: don't hold up startup
                     stack.callback(asyncio.ensure_future(c.index.sync()).cancel)
@@ -88,8 +90,10 @@ def create_app(container: Container | None = None) -> FastAPI:
     app = FastAPI(title="Autonomous IT Incident Management", lifespan=lifespan)
     if container is not None:
         app.state.container = container
+        app.state.auth = AuthService(container.repo, container.settings)
     app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                        allow_methods=["*"], allow_headers=["*"])
+    app.include_router(routes_auth.router)
     app.include_router(routes_alerts.router)
     app.include_router(routes_incidents.router)
 

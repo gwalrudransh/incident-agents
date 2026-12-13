@@ -36,6 +36,7 @@ services:
       LOKI_URL: http://loki:3100
       CHAOS_URL: http://chaos-svc:8090
       INVESTIGATION_LOOKBACK_MINUTES: ${INVESTIGATION_LOOKBACK_MINUTES:-5}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:-local-dev-service-token}  # change it anywhere but localhost
     depends_on:
       postgres: {condition: service_healthy}
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { injectFault } from "../api";
+import { canApprove, useSession } from "../session";
 
 const FAULTS: [string, string][] = [
   ["bad_deploy", "Bad deploy"],
@@ -11,6 +12,7 @@ const FAULTS: [string, string][] = [
 
 export function ChaosPanel() {
   const [note, setNote] = useState("");
+  const allowed = canApprove(useSession());
   const fire = async (scenario: string, label: string) => {
     try {
       await injectFault(scenario);
@@ -23,10 +25,10 @@ export function ChaosPanel() {
     <div className="chaos" aria-label="Break something">
       <span className="chaos-title">Break something</span>
       {FAULTS.map(([s, label]) => (
-        <button key={s} className="fault" onClick={() => fire(s, label)}>{label}</button>
+        <button key={s} className="fault" disabled={!allowed} onClick={() => fire(s, label)}>{label}</button>
       ))}
-      <button className="quiet" onClick={() => fire("reset", "Reset")}>Clear faults</button>
-      <span className="chaos-note" aria-live="polite">{note}</span>
+      <button className="quiet" disabled={!allowed} onClick={() => fire("reset", "Reset")}>Clear faults</button>
+      <span className="chaos-note" aria-live="polite">{allowed ? note : "Create an account to break things"}</span>
     </div>
   );
 }
