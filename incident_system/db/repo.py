@@ -20,14 +20,18 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import aliased
 
 from incident_system.db.models import (
+    AckRow,
     AlertEventRow,
     ApprovalRow,
     AuditRow,
     Base,
     IncidentRow,
     LLMCallRow,
+    NotificationRow,
+    RuleRow,
     RunbookChunkRow,
     RunbookRow,
+    ScheduleRow,
     SessionRow,
     UserRow,
 )
@@ -40,8 +44,10 @@ from incident_system.models import (
     IncidentStatus,
     Reference,
 )
+from incident_system.notify.oncall import Schedule
 from incident_system.rag.chunking import chunk_markdown
 from incident_system.rag.ingest import SUPPORTED, read_document
+from incident_system.rules.engine import Rule
 from incident_system.tools.runner import AuditEntry
 
 log = logging.getLogger(__name__)
@@ -103,6 +109,22 @@ def or_tsquery(query: str) -> str:
     return " | ".join(words) or "nothing"
 
 
+class NotificationRecord(BaseModel):
+    incident_id: str
+    team: str
+    target: str
+    kind: str  # "opened" | "escalated" | "approval"
+    level: int
+    at: datetime
+    delivered: bool
+
+
+class AckRecord(BaseModel):
+    incident_id: str
+    by: str
+    at: datetime
+
+
 class IncidentRepo:
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -147,6 +169,99 @@ class IncidentRepo:
     async def delete_session(self, token_hash: str) -> None:
         async with self._session.begin() as s:
             await s.execute(delete(SessionRow).where(SessionRow.token_hash == token_hash))
+
+    # ---- alert rules -----------------------------------------------------------------------
+    async def add_rule(self, rule: Rule, *, created_by: str) -> None:
+        async with self._session.begin() as s:
+            s.add(RuleRow(id=rule.id, name=rule.name, match=rule.match, action=rule.action,
+                          target=rule.target, enabled=rule.enabled, created_by=created_by,
+                          created_at=datetime.now(UTC)))
+
+    async def list_rules(self) -> list[Rule]:
+        async with self._session() as s:
+            rows = (await s.execute(select(RuleRow).order_by(RuleRow.position))).scalars().all()
+        return [_rule(r) for r in rows]
+
+    async def update_rule(self, rule_id: str, **fields: Any) -> Rule | None:
+        async with self._session.begin() as s:
+            row = (await s.execute(select(RuleRow).where(RuleRow.id == rule_id))
+                   ).scalar_one_or_none()
+            if row is None:
+                return None
+            for key, value in fields.items():
+                setattr(row, key, value)
+            return _rule(row)
+
+    async def delete_rule(self, rule_id: str) -> bool:
+        async with self._session.begin() as s:
+            res = await s.execute(delete(RuleRow).where(RuleRow.id == rule_id)
+                                  .returning(RuleRow.id))
+        return res.scalar_one_or_none() is not None
+
+    # ---- on-call schedules, notifications, acknowledgements --------------------------------
+    async def put_schedule(self, sched: Schedule) -> None:
+        values = {"members": sched.members, "shift_hours": sched.shift_hours,
+                  "start": sched.start, "escalate_after_minutes": sched.escalate_after_minutes}
+        async with self._session.begin() as s:
+            await s.execute(insert(ScheduleRow).values(team=sched.team, **values)
+                            .on_conflict_do_update(index_elements=["team"], set_=values))
+
+    async def get_schedule(self, team: str) -> Schedule | None:
+        async with self._session() as s:
+            row = await s.get(ScheduleRow, team)
+        return None if row is None else _schedule(row)
+
+    async def list_schedules(self) -> list[Schedule]:
+        async with self._session() as s:
+            rows = (await s.execute(select(ScheduleRow).order_by(ScheduleRow.team))
+                    ).scalars().all()
+        return [_schedule(r) for r in rows]
+
+    async def delete_schedule(self, team: str) -> bool:
+        async with self._session.begin() as s:
+            res = await s.execute(delete(ScheduleRow).where(ScheduleRow.team == team)
+                                  .returning(ScheduleRow.team))
+        return res.scalar_one_or_none() is not None
+
+    async def add_notification(self, rec: NotificationRecord) -> None:
+        async with self._session.begin() as s:
+            s.add(NotificationRow(**rec.model_dump()))
+
+    async def notifications_for(self, incident_id: str) -> list[NotificationRecord]:
+        async with self._session() as s:
+            rows = (await s.execute(select(NotificationRow)
+                                    .where(NotificationRow.incident_id == incident_id)
+                                    .order_by(NotificationRow.id))).scalars().all()
+        return [NotificationRecord(
+            incident_id=r.incident_id, team=r.team, target=r.target, kind=r.kind, level=r.level,
+            at=r.at, delivered=r.delivered) for r in rows]
+
+    async def ack(self, incident_id: str, *, by: str, at: datetime) -> bool:
+        """True if this call recorded the acknowledgement; the first one wins."""
+        async with self._session.begin() as s:
+            res = await s.execute(insert(AckRow).values(incident_id=incident_id, by=by, at=at)
+                                  .on_conflict_do_nothing(index_elements=["incident_id"])
+                                  .returning(AckRow.incident_id))
+        return res.scalar_one_or_none() is not None
+
+    async def get_ack(self, incident_id: str) -> AckRecord | None:
+        async with self._session() as s:
+            row = await s.get(AckRow, incident_id)
+        return None if row is None else AckRecord(incident_id=row.incident_id, by=row.by, at=row.at)
+
+    async def incidents_to_escalate(self) -> list[str]:
+        """Open, real, unacknowledged incidents that someone has been paged for."""
+        open_statuses = [st.value for st in IncidentStatus if st not in TERMINAL_STATUSES]
+        async with self._session() as s:
+            ids = (await s.execute(
+                select(NotificationRow.incident_id).distinct()
+                .join(IncidentRow, IncidentRow.id == NotificationRow.incident_id)
+                .where(NotificationRow.kind == "opened", IncidentRow.status.in_(open_statuses),
+                       IncidentRow.is_false_alarm.is_(False),
+                       ~select(AckRow.incident_id).where(
+                           AckRow.incident_id == NotificationRow.incident_id).exists())
+            )).scalars().all()
+        return list(ids)
 
     # ---- incidents -------------------------------------------------------------------------
     async def create(self, inc: Incident) -> None:
@@ -464,3 +579,13 @@ class PostgresLLMSink:
 
     async def record(self, call: LLMCall) -> None:
         await self._repo.record_llm_call(call)
+
+
+def _rule(r: RuleRow) -> Rule:
+    return Rule(id=r.id, name=r.name, match=dict(r.match), action=r.action,  # type: ignore[arg-type]
+                target=r.target, enabled=r.enabled)
+
+
+def _schedule(r: ScheduleRow) -> Schedule:
+    return Schedule(team=r.team, members=list(r.members), shift_hours=r.shift_hours,
+                    start=r.start, escalate_after_minutes=r.escalate_after_minutes)

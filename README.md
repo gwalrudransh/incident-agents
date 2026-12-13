@@ -66,6 +66,13 @@ Pagerhawk has sign-up, sign-in and a read-only guest mode (`incident_system/auth
 - **Machines.** `SERVICE_TOKEN` is a bearer token for scripts such as the evaluation harness. The Alertmanager webhook `/alerts` stays open so the monitoring stack can reach it.
 - Set `AUTH_REQUIRED=false` to switch it off for local experiments.
 
+### Paging, rules and on-call
+
+- **Alert rules** (`incident_system/rules/`, `/rules`). A rule matches alert labels (`*` is a wildcard) and either *suppresses* the alert (no incident, nobody paged) or *routes* it to a team. Rules run in creation order; a rule with no conditions never matches.
+- **On-call** (`/oncall/{team}`). A schedule is a rotation of names with a shift length. The person on call is paged when an incident opens and again when a fix needs approval. If nobody acknowledges (`POST /incidents/{id}/ack`) within `escalate_after_minutes`, the next person in the rotation is paged, one step at a time, until someone acknowledges or the incident closes. Unknown teams fall back to a team called `default`.
+- **Slack.** Set `SLACK_WEBHOOK_URL` and pages arrive as messages with an "Open in Pagerhawk" button (a deep link, `/#inc-...`). Without it, pages go to the log. Every page, delivered or not, is stored and shown at `/incidents/{id}/notifications`.
+- Escalation is re-derived from the database every `ESCALATION_POLL_SECONDS` (30), so a restart does not lose a pending escalation.
+
 ### Safety rails
 
 - **Human approval before any change.** The graph pauses with `interrupt()`; the approval is bound to a hash of the exact action and arguments, so a stale or edited approval is refused. Approving twice returns 409 and the fix runs once.
@@ -79,6 +86,7 @@ Pagerhawk has sign-up, sign-in and a read-only guest mode (`incident_system/auth
 - **Simple accounts, not SSO.** Sign-up is open and every account can approve fixes, which suits a demo and not a company. The session token lives in the browser's localStorage, so an XSS bug would expose it; `/alerts` is unauthenticated and chaos-svc's control API trusts whoever can reach it. Compose binds every port to 127.0.0.1 and ships a throwaway `SERVICE_TOKEN` (`local-dev-service-token`) that must be replaced before this is deployed anywhere. A real deployment needs invited users or SSO, an approver role that is granted rather than default, and the control API reachable only from incident-api.
 - **Exactly-once writes stop at the checkpoint.** A fix runs once per approval and is never retried automatically, but if the process dies after the write and before the checkpoint, restarting would send it again. Rollback and config changes are idempotent; restart is not. The fix would be an idempotency key on the control API.
 - **LLM text is advisory.** The model writes the mechanism and the fix description; which action runs, and with which arguments, is chosen by code from an allow-list, and logs and runbooks are passed to the model as data, never as instructions.
+- **Paging is Slack-only and one-way.** No SMS, phone calls or mobile push, and the Slack button opens the dashboard rather than approving in place (that needs a signed Slack app and a Slack-to-account mapping). People on a schedule are plain names, not linked to accounts.
 - **One process.** Alert de-duplication and the run lock are per process; scale-out needs a database lock.
 
 ## Retrieval (RAG)

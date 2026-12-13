@@ -16,6 +16,7 @@ from incident_system.api.events import EventBus
 from incident_system.db.repo import IncidentRepo
 from incident_system.graph.state import state_to_json
 from incident_system.models import Incident, IncidentStatus, TimelineEvent
+from incident_system.notify.service import NotificationService
 from incident_system.rag.retriever import KnowledgeIndex
 
 log = logging.getLogger(__name__)
@@ -27,8 +28,10 @@ def _cfg(incident_id: str) -> Any:
 
 class IncidentRunner:
     def __init__(self, graph: Any, repo: IncidentRepo, bus: EventBus,
-                 index: KnowledgeIndex | None = None) -> None:
+                 index: KnowledgeIndex | None = None,
+                 notify: NotificationService | None = None) -> None:
         self._index = index
+        self._notify = notify
         self._graph = graph
         self._repo = repo
         self._bus = bus
@@ -117,11 +120,27 @@ class IncidentRunner:
                     for update in chunk.values():
                         if isinstance(update, dict):
                             await self._apply(incident_id, update)  # pyright: ignore[reportUnknownArgumentType]
-                if await self.pending_approval(incident_id) is not None:
+                pending = await self.pending_approval(incident_id)
+                if pending is not None:
                     await self._set_status(incident_id, IncidentStatus.awaiting_approval)
+                    await self._page_for_approval(incident_id, pending)
             except Exception:
                 log.exception("incident run %s failed", incident_id)
                 await self._set_status(incident_id, IncidentStatus.failed)
+
+    async def _page_for_approval(self, incident_id: str, pending: dict[str, Any]) -> None:
+        if self._notify is None:
+            return
+        try:
+            detail = await self._repo.get(incident_id)
+            if detail is None:
+                return
+            pa = pending["proposed_action"]
+            await self._notify.approval_needed(
+                Incident.model_validate(detail.incident),
+                action=f"{pa['action']} on {pa['target']}")
+        except Exception:  # paging must never break the run it reports on
+            log.exception("approval page for %s failed", incident_id)
 
     async def _apply(self, incident_id: str, update: dict[str, Any]) -> None:
         timeline: list[TimelineEvent] = update.get("timeline") or []

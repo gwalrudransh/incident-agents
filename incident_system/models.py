@@ -67,6 +67,7 @@ class Incident(BaseModel):
     priority_reason: str = ""
     status: IncidentStatus = IncidentStatus.open
     opened_at: datetime
+    route: str | None = None  # team chosen by a routing rule; None means the default team
 
 
 class Evidence(BaseModel):

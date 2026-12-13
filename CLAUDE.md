@@ -45,6 +45,12 @@ Expected stack (confirm in the design phase): Python, LangGraph for the agent gr
 - Scripts and tests that call the live API (eval, `make test-demo`) send `Authorization: Bearer $SERVICE_TOKEN` (default `local-dev-service-token`). API test fixtures run with `AUTH_REQUIRED=false`; `tests/api/test_auth.py` covers the secured path.
 - Dashboard: login in `dashboard/src/login/`, session in `src/session.ts`. Browser tests sign up through the real form (`e2e/helpers.ts`).
 
+## Paging, rules and on-call
+
+- Pure logic lives in `incident_system/rules/engine.py` and `incident_system/notify/oncall.py` (no I/O, unit tested). `notify/service.py` pages through a `Notifier` (Slack webhook or log) and records every page; `api/routes_ops.py` holds the routes.
+- Alert intake (`routes_alerts.py`) applies rules before an incident exists; the runner pages when a fix awaits approval; `escalation_loop` in `api/app.py` re-checks unacknowledged incidents from the database.
+- Write routes use `require_approver`; reads use `require_principal`. Tests use `tests/notify_fakes.py::FakeNotifier`.
+
 ## Evaluation targets (from the spec)
 
 Root-cause accuracy, resolution success rate, false alarm rate, recovery time (MTTD/MTTA/MTTR) and tool-call success rate. Every agent change should be checked against the scenario eval set described in `agent-evaluation`.
