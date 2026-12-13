@@ -8,6 +8,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY incident_system ./incident_system
 COPY runbooks ./runbooks
 RUN uv sync --frozen --no-dev
+# bake the embedding model into the image so the server never downloads it at runtime
+ENV FASTEMBED_CACHE_PATH=/opt/models
+RUN uv run --no-sync python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
 EXPOSE 8000
 # migrate, then serve
 CMD ["sh", "-c", "uv run --no-sync alembic upgrade head && exec uv run --no-sync uvicorn --factory incident_system.api.app:create_app --host 0.0.0.0 --port 8000"]

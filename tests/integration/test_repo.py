@@ -60,7 +60,7 @@ async def test_search_runbooks_ranks_pool_runbook_first_for_pool_timeout(
     repo: IncidentRepo,
 ) -> None:
     refs = await repo.search_runbooks("orders-svc timeout acquiring connection pool", limit=3)
-    assert refs and refs[0].ref == "runbooks/db-pool-exhaustion.md"
+    assert refs and refs[0].ref.startswith("runbooks/db-pool-exhaustion.md#")
     assert "db_pool_exhaustion" in refs[0].title
     assert 0 < refs[0].score <= 1
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import func, select, text, update
+from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -24,6 +24,7 @@ from incident_system.db.models import (
     Base,
     IncidentRow,
     LLMCallRow,
+    RunbookChunkRow,
     RunbookRow,
 )
 from incident_system.llm.usage import LLMCall
@@ -35,6 +36,7 @@ from incident_system.models import (
     IncidentStatus,
     Reference,
 )
+from incident_system.rag.chunking import chunk_markdown
 from incident_system.tools.runner import AuditEntry
 
 Session = async_sessionmaker[AsyncSession]
@@ -66,6 +68,7 @@ def create_engine_and_session(url: str) -> tuple[AsyncEngine, Session]:
 async def init_schema(engine: AsyncEngine) -> None:
     """Create tables if missing. (Alembic owns changes after the initial schema.)"""
     async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
 
 
@@ -242,22 +245,74 @@ class IncidentRepo:
 
     # ---- knowledge -------------------------------------------------------------------------
     async def load_runbooks(self, directory: Path) -> int:
+        """Store runbooks and their sections. A section whose text is unchanged keeps its
+        embedding; a changed one is cleared so it gets embedded again."""
         docs = await asyncio.to_thread(_read_runbooks, directory)
         async with self._session.begin() as s:
             for slug, title, body in docs:
                 await s.execute(insert(RunbookRow).values(slug=slug, title=title, body=body)
                                 .on_conflict_do_update(index_elements=["slug"],
                                                        set_={"title": title, "body": body}))
+                chunks = chunk_markdown(slug, title, body)
+                await s.execute(delete(RunbookChunkRow).where(
+                    RunbookChunkRow.slug == slug,
+                    RunbookChunkRow.id.not_in([c.id for c in chunks])))
+                for c in chunks:
+                    ins = insert(RunbookChunkRow).values(
+                        id=c.id, slug=slug, title=title, heading=c.heading, text=c.text,
+                        embed_text=c.embed_text)
+                    await s.execute(ins.on_conflict_do_update(
+                        index_elements=["id"],
+                        set_={"title": title, "heading": c.heading, "text": c.text,
+                              "embed_text": c.embed_text,
+                              "embedding": case(
+                                  (RunbookChunkRow.embed_text == ins.excluded.embed_text,
+                                   RunbookChunkRow.embedding), else_=None)}))
         return len(docs)
+
+    async def chunks_missing_embedding(self) -> list[tuple[str, str]]:
+        async with self._session() as s:
+            rows = (await s.execute(select(RunbookChunkRow.id, RunbookChunkRow.embed_text)
+                                    .where(RunbookChunkRow.embedding.is_(None))
+                                    .order_by(RunbookChunkRow.id))).all()
+        return [(r.id, r.embed_text) for r in rows]
+
+    async def set_chunk_embeddings(self, vectors: dict[str, list[float]]) -> None:
+        async with self._session.begin() as s:
+            for chunk_id, vec in vectors.items():
+                await s.execute(update(RunbookChunkRow).where(RunbookChunkRow.id == chunk_id)
+                                .values(embedding=vec))
+
+    async def incidents_missing_embedding(self) -> list[tuple[str, str]]:
+        """Resolved incidents with a known cause are the ones worth finding again."""
+        async with self._session() as s:
+            rows = (await s.execute(select(IncidentRow).where(
+                IncidentRow.embedding.is_(None),
+                IncidentRow.status == IncidentStatus.resolved.value,
+                IncidentRow.failure_mode.is_not(None)).order_by(IncidentRow.id))).scalars().all()
+        return [(r.id, f"{r.service} {r.failure_mode}: {r.root_cause or ''} {r.summary or ''}")
+                for r in rows]
+
+    async def set_incident_embeddings(self, vectors: dict[str, list[float]]) -> None:
+        async with self._session.begin() as s:
+            for incident_id, vec in vectors.items():
+                await s.execute(update(IncidentRow).where(IncidentRow.id == incident_id)
+                                .values(embedding=vec))
 
     async def search_runbooks(self, query: str, limit: int = 3) -> list[Reference]:
         tsq = func.to_tsquery("english", or_tsquery(query))
-        rank = func.ts_rank_cd(RunbookRow.search, tsq, 32)
+        rank = func.ts_rank_cd(RunbookChunkRow.search, tsq, 32)
         async with self._session() as s:
-            rows = (await s.execute(select(RunbookRow, rank).where(RunbookRow.search.op("@@")(tsq))
-                                    .order_by(rank.desc()).limit(limit))).all()
-        return [Reference(id=r.slug, kind="runbook", title=r.title, score=float(score),
-                          snippet=_snippet(r.body), ref=r.slug) for r, score in rows]
+            rows = (await s.execute(select(RunbookChunkRow, rank).where(
+                RunbookChunkRow.search.op("@@")(tsq)).order_by(rank.desc()).limit(limit))).all()
+        return [_chunk_ref(r, float(score)) for r, score in rows]
+
+    async def search_runbooks_by_vector(self, vec: list[float], limit: int = 3) -> list[Reference]:
+        dist = RunbookChunkRow.embedding.cosine_distance(vec)
+        async with self._session() as s:
+            rows = (await s.execute(select(RunbookChunkRow, dist).where(
+                RunbookChunkRow.embedding.is_not(None)).order_by(dist).limit(limit))).all()
+        return [_chunk_ref(r, max(0.0, 1.0 - float(d))) for r, d in rows]
 
     async def search_past_incidents(
         self, query: str, service: str | None = None, limit: int = 3
@@ -271,10 +326,20 @@ class IncidentRepo:
             q = q.where(IncidentRow.service == service)
         async with self._session() as s:
             rows = (await s.execute(q)).all()
-        return [Reference(id=r.id, kind="past_incident",
-                          title=f"Past incident {r.id}: {r.failure_mode} on {r.service}",
-                          score=float(score), snippet=(r.root_cause or "")[:300],
-                          ref=f"incident:{r.id}") for r, score in rows]
+        return [_incident_ref(r, float(score)) for r, score in rows]
+
+    async def search_past_incidents_by_vector(
+        self, vec: list[float], service: str | None = None, limit: int = 3
+    ) -> list[Reference]:
+        dist = IncidentRow.embedding.cosine_distance(vec)
+        q = (select(IncidentRow, dist).where(
+            IncidentRow.embedding.is_not(None), IncidentRow.status == IncidentStatus.resolved.value,
+            IncidentRow.failure_mode.is_not(None)).order_by(dist).limit(limit))
+        if service:
+            q = q.where(IncidentRow.service == service)
+        async with self._session() as s:
+            rows = (await s.execute(q)).all()
+        return [_incident_ref(r, max(0.0, 1.0 - float(d))) for r, d in rows]
 
     async def ping(self) -> None:
         async with self._session() as s:
@@ -303,6 +368,17 @@ def _read_runbooks(directory: Path) -> list[tuple[str, str, str]]:
 
 def _snippet(body: str) -> str:
     return " ".join(body.split())[:300]
+
+
+def _chunk_ref(r: RunbookChunkRow, score: float) -> Reference:
+    return Reference(id=r.id, kind="runbook", title=f"{r.title}: {r.heading}", score=score,
+                     snippet=_snippet(r.text), ref=r.id)
+
+
+def _incident_ref(r: IncidentRow, score: float) -> Reference:
+    return Reference(id=r.id, kind="past_incident",
+                     title=f"Past incident {r.id}: {r.failure_mode} on {r.service}",
+                     score=score, snippet=(r.root_cause or "")[:300], ref=f"incident:{r.id}")
 
 
 class PostgresAudit:

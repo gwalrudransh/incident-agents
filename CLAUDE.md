@@ -46,7 +46,9 @@ Root-cause accuracy, resolution success rate, false alarm rate, recovery time (M
 
 - Install: `uv sync`
 - Unit and graph tests (no services): `make test`
-- API and repository tests (Postgres on :5432, or set `TEST_DATABASE_URL`; they drop the schema, so never point them at the stack's database while it runs): `make test-integration`
+- API and repository tests (Postgres with pgvector on :5432 (image `pgvector/pgvector:pg16`), or set `TEST_DATABASE_URL`; they drop the schema, so never point them at the stack's database while it runs): `make test-integration`
+- Search quality with the real embedding model (Postgres with pgvector; downloads ~130 MB once): `make test-model`
+- Retrieval evaluation (keyword vs vector vs hybrid): `make eval-retrieval`
 - Fault tests against the running stack: `make test-demo`
 - Browser test: `cd dashboard && npx playwright test` (stack running; `PW_CHROME_PATH` to use an installed Chrome)
 - Lint + type check: `make lint` (ruff on incident_system, tests, demo, eval; pyright strict on incident_system)

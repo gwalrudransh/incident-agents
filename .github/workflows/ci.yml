@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: incident
           POSTGRES_PASSWORD: incident
@@ -34,6 +34,14 @@ jobs:
         run: make test
       - name: Integration tests (Postgres)
         run: make test-integration
+      - uses: actions/cache@v4
+        with:
+          path: .fastembed-cache
+          key: fastembed-bge-small-en-v1.5
+      - name: Search quality tests (real embedding model)
+        env:
+          FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed-cache
+        run: make test-model
 
   dashboard:
     runs-on: ubuntu-latest

@@ -16,9 +16,11 @@ from incident_system.db.repo import IncidentRepo, PostgresAudit, PostgresLLMSink
 from incident_system.graph.build import build_graph
 from incident_system.graph.deps import AgentDeps
 from incident_system.llm.mock import MockLLM
+from incident_system.rag.retriever import KnowledgeIndex
 from incident_system.tools.runner import ToolRunner
 from tests.graph.test_graph_flow import Recorder
 from tests.integration.conftest import repo  # noqa: F401  (fixture re-export)
+from tests.rag_fakes import BagOfWordsEmbedder
 from tests.unit.fakes import NOW
 from tests.unit.telemetry_fakes import bad_deploy
 
@@ -28,6 +30,7 @@ class Api:
     client: httpx.AsyncClient
     runner: IncidentRunner
     rec: Recorder
+    repo: IncidentRepo
     chaos_calls: list[str] = field(default_factory=lambda: [])
 
 
@@ -39,7 +42,8 @@ async def api(repo: IncidentRepo) -> AsyncIterator[Api]:  # noqa: F811
                      tools=ToolRunner(rec.tools(bad_deploy()), PostgresAudit(repo), backoff_s=0),
                      repo=repo, settings=settings, now=lambda: NOW)
     bus = EventBus()
-    runner = IncidentRunner(build_graph(deps, InMemorySaver()), repo, bus)
+    runner = IncidentRunner(build_graph(deps, InMemorySaver()), repo, bus,
+                            index=KnowledgeIndex(repo, BagOfWordsEmbedder()))
     chaos_calls: list[str] = []
 
     def chaos(req: httpx.Request) -> httpx.Response:
@@ -50,7 +54,7 @@ async def api(repo: IncidentRepo) -> AsyncIterator[Api]:  # noqa: F811
     app = create_app(Container(repo=repo, runner=runner, bus=bus, http=http, settings=settings))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                  base_url="http://test") as client:
-        yield Api(client, runner, rec, chaos_calls)
+        yield Api(client, runner, rec, repo, chaos_calls)
         await runner.wait_idle()
     await http.aclose()
 

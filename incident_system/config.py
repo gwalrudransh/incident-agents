@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     llm_mode: Literal["mock", "claude"] = "mock"
     claude_model: str = "claude-opus-5-5"
+    retrieval_mode: Literal["keyword", "vector", "hybrid"] = "hybrid"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"  # 384-dim; the schema depends on it
     llm_timeout_s: float = 60.0  # per Claude request; the SDK default is 10 minutes
     anthropic_api_key: SecretStr | None = None
 

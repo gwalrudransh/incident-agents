@@ -59,3 +59,17 @@ async def test_approver_name_is_recorded(api: Api) -> None:
     await api.runner.wait_idle()
     timeline = (await api.client.get(f"/incidents/{inc_id}")).json()["state"]["timeline"]
     assert any(t["message"] == "approve by eval-harness" for t in timeline)
+
+
+async def test_resolved_incident_becomes_searchable_by_meaning(api: Api) -> None:
+    from tests.rag_fakes import BagOfWordsEmbedder
+    inc_id, h = await _paused(api)
+    await api.client.post(f"/incidents/{inc_id}/approval",
+                          json={"decision": "approve", "reason": "", "args_hash": h})
+    await api.runner.wait_idle()
+    assert (await api.client.get(f"/incidents/{inc_id}")).json()["status"] == "resolved"
+    emb = BagOfWordsEmbedder()
+    hits = await api.repo.search_past_incidents_by_vector(
+        await emb.embed_query("orders-svc bad deploy errors"), service="orders-svc", limit=3)
+    assert [h.ref for h in hits] == [f"incident:{inc_id}"]
+    assert await api.repo.chunks_missing_embedding() == []
