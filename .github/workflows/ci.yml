@@ -37,7 +37,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .fastembed-cache
-          key: fastembed-bge-small-en-v1.5
+          key: fastembed-bge-small-jina-tiny
       - name: Search quality tests (real embedding model)
         env:
           FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed-cache

@@ -1,10 +1,12 @@
 # Retrieval results (45 labelled queries, 15 runbooks)
 
-| Search | hit@1 | hit@3 | MRR |
-|---|---|---|---|
-| keyword | 76% | 93% | 0.84 |
-| vector | 76% | 89% | 0.83 |
-| hybrid | 82% | 89% | 0.87 |
+| Search | hit@1 | hit@3 | MRR | context precision@3 | context recall@3 |
+|---|---|---|---|---|---|
+| keyword | 76% | 93% | 0.84 | 57% | 84% |
+| vector | 76% | 89% | 0.83 | 67% | 84% |
+| hybrid | 82% | 89% | 0.87 | 63% | 89% |
+| hybrid + rerank (jina tiny) | 89% | 98% | 0.93 | 72% | 98% |
+| hybrid + rerank (jina turbo) | 87% | 96% | 0.92 | 72% | 96% |
 
 ## Queries where the top result was wrong
 
@@ -46,4 +48,21 @@
 - orders-svc SyntheticCheckFlapping synthetic checkout probe failing (known noisy check)
 - standby cannot apply changes fast enough
 - only the long-running services fail while freshly started pods work
+
+**hybrid + rerank (jina tiny)** (5)
+
+- failures line up with the release of version 1.3 and we need to undo it
+- requests queue up waiting for a free database session even though the database itself is fast
+- third party dependency responding slowly and our calls hit their timeout
+- payments-svc PaymentsMemoryHigh payments-svc memory above 200MB
+- container keeps getting killed by the kernel after its footprint grows for hours
+
+**hybrid + rerank (jina turbo)** (6)
+
+- orders-svc OrdersHighErrorRate orders-svc 5xx rate above 5%
+- failures line up with the release of version 1.3 and we need to undo it
+- requests queue up waiting for a free database session even though the database itself is fast
+- third party dependency responding slowly and our calls hit their timeout
+- payments-svc PaymentsMemoryHigh payments-svc memory above 200MB
+- container keeps getting killed by the kernel after its footprint grows for hours
 

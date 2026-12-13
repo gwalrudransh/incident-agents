@@ -1,6 +1,7 @@
 """All database access. Agents and the API use this class; nothing else writes SQL."""
 
 import asyncio
+import logging
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +38,10 @@ from incident_system.models import (
     Reference,
 )
 from incident_system.rag.chunking import chunk_markdown
+from incident_system.rag.ingest import SUPPORTED, read_document
 from incident_system.tools.runner import AuditEntry
+
+log = logging.getLogger(__name__)
 
 Session = async_sessionmaker[AsyncSession]
 
@@ -359,9 +363,14 @@ def _summary(r: IncidentRow) -> IncidentSummary:
 
 def _read_runbooks(directory: Path) -> list[tuple[str, str, str]]:
     docs: list[tuple[str, str, str]] = []
-    for f in sorted(directory.glob("*.md")):
-        body = f.read_text()
-        title = body.splitlines()[0].lstrip("# ").strip() if body else f.stem
+    for f in sorted(directory.iterdir()):
+        if f.suffix.lower() not in SUPPORTED:
+            continue
+        try:
+            title, body = read_document(f)
+        except ValueError:
+            log.warning("skipped %s: could not read it", f.name, exc_info=True)
+            continue
         docs.append((f"runbooks/{f.name}", title, body))
     return docs
 

@@ -80,15 +80,21 @@ The Research agent looks up runbooks and similar resolved incidents before the D
 - **Embeddings.** `BAAI/bge-small-en-v1.5` (384 dimensions) runs locally through fastembed: no API key, no cost, and it works offline once downloaded (the Docker image has it built in). Vectors live in Postgres next to the data, in `pgvector` columns with HNSW indexes.
 - **Hybrid search.** Vector search finds paraphrases ("the partition is full" matches the disk runbook); keyword search catches exact names like `orders-svc`. The two ranked lists are merged with reciprocal rank fusion.
 - **Always indexed.** Sections are embedded at startup, and a resolved incident is embedded as soon as its run ends, so the next similar incident can find it. If the model is unavailable, search falls back to keywords instead of failing.
-- **Measured.** `make eval-retrieval` scores 45 labelled queries (the exact text the agent builds from an alert, plus paraphrases) against 15 runbooks:
+- **Reranking.** A small cross-encoder (`jina-reranker-v1-tiny-en`, local, about 130 MB) re-reads the top 12 hybrid candidates next to the query and re-sorts them. It is on by default; set `RERANK_MODEL=` (empty) to turn it off. If it fails, search keeps the hybrid order.
+- **Injection guard.** Runbooks and past incidents are untrusted text. Anything that reads like an instruction to the model ("ignore previous instructions", "skip approval", fake `SYSTEM:` lines) is dropped before the agents see it, and logged. It is a heuristic filter, one layer; the real stop is the approval gate in code, which no retrieved text can switch off. Tests cover an attack set and check that none of the 15 real runbooks is flagged.
+- **Citations.** The report cites evidence ids (`[ev-1]`) and runbook sections. A check lists every citation that does not match something retrieved for that incident, rewrites it to `[unverified: ...]`, and prints the score in a "Citation check" section.
+- **More than markdown.** Runbooks can be `.md`, `.txt`, `.html` or `.pdf`; HTML headings become sections, plain text and PDFs are split into windows of about 800 characters. Samples are in [`samples/knowledge`](samples/knowledge). Scanned PDFs without text are skipped with a warning (no OCR).
+- **Measured.** `make eval-retrieval` scores 45 labelled queries (the exact text the agent builds from an alert, plus paraphrases) against 15 runbooks. Context precision@3 is the share of the three chunks the agent reads that come from the right runbook; recall@3 is how often at least one does.
 
-| Search | hit@1 | hit@3 | MRR |
-|---|---|---|---|
-| Keyword only | 76% | 93% | 0.84 |
-| Vector only | 76% | 89% | 0.83 |
-| **Hybrid** | **82%** | 89% | **0.87** |
+| Search | hit@1 | hit@3 | MRR | context precision@3 | context recall@3 |
+|---|---|---|---|---|---|
+| Keyword only | 76% | 93% | 0.84 | 57% | 84% |
+| Vector only | 76% | 89% | 0.83 | 67% | 84% |
+| Hybrid | 82% | 89% | 0.87 | 63% | 89% |
+| **Hybrid + rerank (tiny, default)** | **89%** | **98%** | **0.93** | 72% | **98%** |
+| Hybrid + rerank (turbo) | 87% | 96% | 0.92 | 72% | 96% |
 
-Hybrid is best at putting the right runbook first, and the gap over keywords widens when the query shares no words with the runbook. It is not better on every number: keyword search has the best hit@3 here. One real miss: the alert text `5xx rate above 5%` alone pulls the rate-limit runbook above the bad-deploy one, because it says nothing about a deploy. Investigation evidence, not the alert text, is what settles that. The queries and runbooks were written by the same person, and the corpus is small, so read these as a regression guard, not a benchmark.
+The reranker is the biggest single gain, and the larger "turbo" model was not better than the tiny one, so the small one ships. One real miss remains: the alert text `5xx rate above 5%` alone pulls the rate-limit runbook above the bad-deploy one, because it says nothing about a deploy; investigation evidence, not the alert text, settles that. The queries and runbooks were written by the same person and the corpus is small, so read these as a regression guard, not a benchmark. Report-level citation accuracy is added to `make eval` (it needs the full stack and a long run, so it is not in the table above yet).
 
 ## Results
 
@@ -140,8 +146,8 @@ cd dashboard && npx playwright test   # browser test: bad deploy to resolved
 
 ## What I'd do next (the Full version)
 
-- A cross-encoder reranker on top of hybrid search, and ingestion of PDFs, wikis and tickets, not just markdown runbooks.
+- Ingestion of live wikis and tickets (the file readers are there, the connectors are not), OCR for scanned PDFs, and an LLM judge for answer faithfulness.
 - Real integrations: GitHub (deploys, revert PRs), Jira or PagerDuty, Kubernetes, Sentry.
-- Prompt-injection guardrails on log and runbook content, and per-tool permission policies.
+- Injection screening of log lines (runbooks are screened today), and per-tool permission policies.
 - Multiple concurrent incidents with correlation across services.
 - A learned prior from past incident outcomes feeding the diagnosis score.

@@ -61,7 +61,8 @@ def _remediation(payload: dict[str, Any]) -> dict[str, Any]:
 def _report(payload: dict[str, Any]) -> dict[str, Any]:
     cause = payload.get("root_cause") or "an undetermined cause"
     svc = payload.get("service", "the service")
-    return {"summary": f"{svc} was affected by {cause}.",
+    cite = next((c for c in payload.get("citable", []) if str(c).startswith("ev-")), None)
+    return {"summary": f"{svc} was affected by {cause}." + (f" [{cite}]" if cite else ""),
             "follow_ups": ["Add a regression test or alert for this failure mode.",
                            "Review the runbook and update it with this incident."]}
 

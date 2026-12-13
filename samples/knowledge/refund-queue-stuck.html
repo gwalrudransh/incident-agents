@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html><head><title>Payments wiki: refund queue stuck</title></head>
+<body>
+<h1>Refund queue stuck</h1>
+<p>Refunds stop being paid out when the refund worker loses its distributed lock but keeps
+running. The queue depth grows while the worker reports healthy.</p>
+<h2>Symptoms</h2>
+<ul><li>Queue depth rising for more than 10 minutes</li>
+<li>Worker CPU near zero</li><li>No errors in the logs, only a repeated "waiting for lock" line</li></ul>
+<h2>Check</h2>
+<p>Open the payments dashboard and read the <b>lock age</b>. Anything over five minutes means
+the lock holder is dead.</p>
+<h2>Fix</h2>
+<p>Release the lock, then restart the refund worker. Ask for approval before restarting
+production workers.</p>
+</body></html>

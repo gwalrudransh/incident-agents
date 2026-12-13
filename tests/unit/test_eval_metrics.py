@@ -89,3 +89,22 @@ def test_undetected_fault_counts_as_root_cause_miss() -> None:
     missed.raised = False
     top1, top3 = root_cause_accuracy([run("bad_deploy", "bad_deploy", ["bad_deploy"]), missed])
     assert top1 == 0.5 and top3 == 0.5
+
+
+def test_citation_scores_read_the_check_section() -> None:
+    from eval.metrics import citation_scores
+    ok = ("## Citation check\n2 of 2 citations point at evidence or sources retrieved for this "
+          "incident.\n")
+    bad = ("## Citation check\n1 of 3 citations point at evidence or sources retrieved for this "
+           "incident.\n- Unverified: [ev-9]\n- Unverified: [x.md#y]\n")
+    none = "## Citation check\nThe report cites no sources.\n"
+    s = citation_scores([ok, bad, none, "no section at all"])
+    assert s["citations"] == 5 and s["valid"] == 3
+    assert math.isclose(s["accuracy"], 3 / 5)
+    assert math.isclose(s["reports_with_citations"], 2 / 4)
+    assert math.isclose(s["fully_grounded"], 1 / 2)  # of the reports that cite, all valid
+
+
+def test_citation_scores_with_no_reports_is_nan() -> None:
+    from eval.metrics import citation_scores
+    assert math.isnan(citation_scores([])["accuracy"])

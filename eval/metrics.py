@@ -1,6 +1,7 @@
 """Evaluation metrics from the spec (section 9). Pure functions over collected runs."""
 
 import math
+import re
 import statistics
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -83,3 +84,22 @@ def llm_usage(calls: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, float]]
         "cost_usd": round(sum(float(c["cost_usd"]) for c in cs), 6),
         "p50_latency_ms": _p50([float(c["latency_ms"]) for c in cs]),
     } for agent, cs in sorted(by_agent.items())}
+
+
+_CHECK = re.compile(r"(\d+) of (\d+) citations point at")
+
+
+def citation_scores(reports: Sequence[str]) -> dict[str, float]:
+    """Read each report's own 'Citation check' line: how many of its citations resolve to
+    evidence or sources retrieved for that incident."""
+    found = valid = cited = grounded = 0
+    for text in reports:
+        m = _CHECK.search(text)
+        if not m:
+            continue
+        v, f = int(m.group(1)), int(m.group(2))
+        found, valid, cited, grounded = found + f, valid + v, cited + 1, grounded + (v == f)
+    return {"citations": float(found), "valid": float(valid),
+            "accuracy": _rate(valid, found),
+            "reports_with_citations": _rate(cited, len(reports)),
+            "fully_grounded": _rate(grounded, cited)}

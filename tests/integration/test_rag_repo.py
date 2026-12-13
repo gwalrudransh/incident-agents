@@ -55,3 +55,14 @@ async def test_only_resolved_incidents_with_a_cause_get_embedded(repo: IncidentR
     other = await repo.search_past_incidents_by_vector(
         await emb.embed_query("deploy errors"), service="payments-svc", limit=3)
     assert other == []
+
+
+async def test_html_pdf_and_text_documents_are_searchable(repo: IncidentRepo) -> None:
+    from pathlib import Path
+    await repo.load_runbooks(Path("samples/knowledge"))
+    html = await repo.search_runbooks("refund worker lost its lock", limit=1)
+    assert html[0].ref.startswith("runbooks/refund-queue-stuck.html#")
+    pdf = await repo.search_runbooks("stale search results shard reindex", limit=1)
+    assert pdf[0].ref.startswith("runbooks/search-reindex-guide.pdf#")
+    txt = await repo.search_runbooks("restart one instance at a time health check", limit=1)
+    assert txt[0].ref.startswith("runbooks/restart-notes.txt#")
